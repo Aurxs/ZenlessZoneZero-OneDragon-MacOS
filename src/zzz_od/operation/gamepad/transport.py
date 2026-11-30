@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from time import monotonic
 from typing import TYPE_CHECKING, ClassVar
 
 import cv2
@@ -62,13 +63,22 @@ class GamepadTransport(GamepadOperation):
         ('六分街', '报刊亭'),
     }
 
+    CHENGHUI_DAILY_POINTS: ClassVar[frozenset[str]] = frozenset({'阿朔', '汀曼咖啡', '录像店营业点'})
+    CHENGHUI_POINT_ORDER: ClassVar[tuple[str, ...]] = (
+        '随便观', '阿朔', '汀曼咖啡', '录像店营业点', '饮茶仙', '临界推演',
+        '德丰大押', '好物铺', '邦巢柜', '随便观外庭', 'H.D.D.', '镇风地', '缆车-澄辉坪站',
+    )
+
     def __init__(self, ctx: ZContext, area_name: str, tp_name: str) -> None:
         """保留原地图传送的区域和传送点参数。"""
         super().__init__(ctx, op_name=f'手柄传送 {area_name} {tp_name}', timeout_seconds=90)
         self.area_name: str = area_name
         self.tp_name: str = tp_name
         self._opened: bool = False
-        self._entered_points: bool = False
+        self._entry_attempts: int = 0
+        self._entry_retry_at: float | None = None
+        self._awaiting_entry_refocus: bool = False
+        self._point_backtrack_seen: set[str] = set()
         self._returned_to_regions: bool = False
         self._requested_teleport: bool = False
         self._confirmed_teleport: bool = False
@@ -77,7 +87,10 @@ class GamepadTransport(GamepadOperation):
     def handle_init(self) -> None:
         """重新执行时清除一次性确认和焦点移动记录。"""
         self._opened = False
-        self._entered_points = False
+        self._entry_attempts = 0
+        self._entry_retry_at = None
+        self._awaiting_entry_refocus = False
+        self._point_backtrack_seen.clear()
         self._returned_to_regions = False
         self._requested_teleport = False
         self._confirmed_teleport = False
@@ -184,10 +197,29 @@ class GamepadTransport(GamepadOperation):
                 self._returned_to_regions = True
             return self.round_retry('等待返回区域焦点', wait=0.8)
         if target_focused:
-            if not self._entered_points:
+            if self._awaiting_entry_refocus:
+                return self.round_retry('等待区域或底部焦点变化', wait=0.8)
+            if self._entry_attempts < 2 and self._entry_retry_at is None:
                 self.ctx.controller.btn_tap('south')
-                self._entered_points = True
+                self._entry_attempts += 1
+                if self._entry_attempts == 1:
+                    self._entry_retry_at = monotonic() + 3
+            elif self._entry_retry_at is not None and monotonic() >= self._entry_retry_at:
+                alternatives = [
+                    rect
+                    for area_name in sorted({area for area, _ in self.SUPPORTED_TARGETS} - {self.area_name})
+                    for rect in self._text_rects(results, area_name)
+                    if not self._contains(frame, rect)
+                ]
+                if alternatives:
+                    # 底部未获得焦点时，先移开区域卡片，再从已确认的目标区域重试一次。
+                    self._move_toward(frame, alternatives[0], False)
+                    self._awaiting_entry_refocus = True
+                    return self.round_retry('等待区域或底部焦点变化', wait=0.8)
             return self.round_retry('等待传送点焦点', wait=0.8)
+        if self._awaiting_entry_refocus:
+            self._awaiting_entry_refocus = False
+            self._entry_retry_at = None
         self._move_toward(frame, targets[-1], False)
         return self.round_retry('等待目标区域焦点', wait=0.8)
 
@@ -201,6 +233,19 @@ class GamepadTransport(GamepadOperation):
         frame, results = focused
         targets = self._text_rects(results, self.tp_name)
         if not targets:
+            if self.area_name == '澄辉坪' and self.tp_name in self.CHENGHUI_DAILY_POINTS:
+                after_target = self.CHENGHUI_POINT_ORDER.index(self.tp_name) + 1
+                trailing = [
+                    name for name in self.CHENGHUI_POINT_ORDER[after_target:]
+                    if any(self._contains(frame, rect) for rect in self._text_rects(results, name))
+                ]
+                if len(trailing) == 1:
+                    # 地图会记住列表后段的焦点。只沿已识别的后段卡片逐个向左，不确认任何卡片。
+                    point_name = trailing[0]
+                    if point_name not in self._point_backtrack_seen:
+                        self.ctx.controller.btn_tap('dpad_left')
+                        self._point_backtrack_seen.add(point_name)
+                    return self.round_retry('等待澄辉坪前段传送点进入列表', wait=0.8)
             return self.round_fail(f'当前地图页看不到传送点 {self.tp_name}，未执行翻页')
         if any(self._contains(frame, target) for target in targets):
             return self.round_success()
