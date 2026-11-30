@@ -392,7 +392,7 @@ class CoffeeApp(GamepadMenuDelayMixin, ZApplication):
             current = read_coffee_selection(self)
             if self.chosen_coffee is None or current is None or current[0] != self.chosen_coffee.coffee_name:
                 return fail_shop_state(self, '咖啡店', '点单前未确认当前焦点与所选咖啡一致')
-            if self.node_clicked or not can_order_free_coffee(self):
+            if self.node_clicked or not can_order_free_coffee(self, selected_coffee=current[0]):
                 return fail_shop_state(self, '咖啡店', '未确认可用的每日免费点单')
             if save_shop_frame(self, '咖啡店', '六分街免费点单前') is None:
                 return self.round_fail('未能保存六分街点单前画面')
