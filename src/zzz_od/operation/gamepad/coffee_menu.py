@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 
 def _read_menu_area(
-    operation: Operation, area_name: str,
+    operation: Operation, area_name: str, *, normalize_tokens: bool = True,
 ) -> tuple[MatLike, dict[str, MatchResultList]] | None:
     area = operation.ctx.screen_loader.get_area('咖啡店', area_name)
     if area is None or operation.last_screenshot is None:
@@ -31,6 +31,8 @@ def _read_menu_area(
     if not image.size:
         return None
     texts = operation.ctx.ocr.crop_and_run_ocr(operation.last_screenshot, rect)
+    if not normalize_tokens:
+        return image, texts
     return image, {''.join(text.split()): matches for text, matches in texts.items()}
 
 
@@ -50,19 +52,54 @@ def read_coffee_selection(operation: Operation) -> tuple[str, dict[str, int]] | 
     return (selected[0], positions) if len(selected) == 1 else None
 
 
-def can_order_free_coffee(operation: Operation) -> bool:
-    """点单同帧需要每日免费一杯、点单文字及绿色 A。"""
-    row = _read_menu_area(operation, '手柄-免费点单提示')
-    if row is None or not {'每日免费一杯', '点单', 'A'}.issubset(row[1]):
+def can_order_free_coffee(operation: Operation, *, selected_coffee: str | None = None) -> bool:
+    """同帧核对免费文案、点单及绿色 A，只对汀曼特调复读已知的连读文案。"""
+    row = _read_menu_area(operation, '手柄-免费点单提示', normalize_tokens=False)
+    if row is None:
         return False
-    prompts = row[1]['A']
+    image, raw_texts = row
+    tokens = [(''.join(text.split()), matches) for text, matches in raw_texts.items()]
+    texts = dict(tokens)
+    if '点单' not in texts or sum(text == 'A' for text, _ in tokens) != 1:
+        return False
+    conflicts = (
+        '付费', '收费', '扣费', '已用完', '已用尽', '已耗尽', '已喝过', '今日已喝',
+        '已领取', '已使用', '已点单', '不再享受', '无免费次数', '次数不足',
+        '不可用', '不可点单', '无法点单', '不能点单', '禁用',
+    )
+    if any(marker in text for text in texts for marker in conflicts):
+        return False
+    free_label = '每日免费一杯'
+    merged_label = f'Q{free_label}'
+    if free_label not in texts and (
+        selected_coffee != '汀曼特调' or len(tokens) != 3 or texts.keys() != {merged_label, '点单', 'A'}
+    ):
+        return False
+    prompts = texts['A']
     if len(prompts) != 1 or prompts.max is None:
         return False
     rect = prompts.max.rect
-    prompt = row[0][rect.y1:rect.y2, rect.x1:rect.x2]
-    return bool(prompt.size and cv2.countNonZero(
+    prompt = image[rect.y1:rect.y2, rect.x1:rect.x2]
+    if not prompt.size or cv2.countNonZero(
         cv2.inRange(cv2.cvtColor(prompt, cv2.COLOR_RGB2HSV), (54, 75, 95), (88, 255, 255)),
-    ) >= 45)
+    ) < 45:
+        return False
+    if free_label in texts:
+        return True
+
+    merged = texts[merged_label]
+    if len(merged) != 1 or merged.max is None:
+        return False
+    label_rect = merged.max.rect
+    # 标准 1080p 底栏的左侧图标约占 30 像素，正文复读不能进入 A 的识别框。
+    body_left = label_rect.x1 + 30
+    if not 0 <= label_rect.x1 < body_left < label_rect.x2 <= rect.x1:
+        return False
+    body = image[:, body_left:min(label_rect.x2 + 8, rect.x1)]
+    recovered = operation.ctx.ocr.run_ocr(body)
+    return len(recovered) == 1 and all(
+        ''.join(text.split()) == free_label and len(matches) == 1 for text, matches in recovered.items()
+    )
 
 
 def can_leave_coffee_menu(operation: Operation) -> bool:
