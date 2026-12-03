@@ -465,7 +465,7 @@ class RandomPlayApp(GamepadMenuDelayMixin, ZApplication):
         for template_id in agent.template_id_list:
             mr = self.ctx.tm.match_one_by_feature(part, 'predefined_team', f'avatar_{template_id}')
             if mr is None:
-                return None
+                continue
 
             mr.add_offset(area.left_top)
             return mr
