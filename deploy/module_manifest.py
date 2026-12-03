@@ -150,6 +150,7 @@ if not getattr(sys, 'frozen', False):
     from scipy.signal import butter, filtfilt, firwin, lfilter, resample_poly
     from scipy.spatial import KDTree
     from shapely.geometry import Polygon
+    from shiboken6 import isValid
     from soundcard.mediafoundation import SoundcardRuntimeWarning
     from statistics import median
     from threading import Event, Lock, RLock
