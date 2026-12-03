@@ -154,6 +154,7 @@ if not getattr(sys, 'frozen', False):
     from soundcard.mediafoundation import SoundcardRuntimeWarning
     from statistics import median
     from threading import Event, Lock, RLock
+    from time import monotonic
     from types import FrameType, ModuleType, TracebackType
     from typing import Any, BinaryIO, Callable, ClassVar, Dict, IO, Iterable, List, Literal, NamedTuple, Optional, Protocol, TYPE_CHECKING, Tuple, Type, TypeVar, Union, cast
     from urllib.parse import urlencode, urljoin, urlparse

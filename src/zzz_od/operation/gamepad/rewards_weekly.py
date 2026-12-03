@@ -17,6 +17,7 @@ from zzz_od.operation.gamepad.rewards import (
 from zzz_od.operation.gamepad.transport import find_yellow_focus_frames
 
 if TYPE_CHECKING:
+    from one_dragon.base.geometry.rectangle import Rect
     from one_dragon.base.operation.operation_round_result import OperationRoundResult
     from zzz_od.context.zzz_context import ZContext
 
@@ -74,7 +75,9 @@ class GamepadRiduWeekly(_GamepadRewardOperation):
             self._text_rect(area[1], text) is not None for text in ('积分特赏', '累计获取积分')
         )
 
-    def _confirmed_unfinished_progress(self, cell: np.ndarray, texts: list[str]) -> bool:
+    def _confirmed_unfinished_progress(
+        self, cell: np.ndarray, texts: list[str], tight_progress: np.ndarray | None = None,
+    ) -> bool:
         """仅当两次局部识别一致时，确认漏掉斜杠的单数字未完成进度。"""
         candidates = set()
         for text in texts:
@@ -83,12 +86,23 @@ class GamepadRiduWeekly(_GamepadRewardOperation):
                 candidates.add(f'{match[1]}/{match[2]}')
         if len(candidates) != 1 or not cell.size:
             return False
+        expected = next(iter(candidates))
+        if tight_progress is not None and tight_progress.size:
+            # 对已检出的数字框紧裁并纵向放大，避免大片底色让斜杠仍被读成 1。
+            tight_gray = cv2.cvtColor(tight_progress, cv2.COLOR_BGR2GRAY)
+            readings = []
+            for threshold in (160, 180):
+                _, binary = cv2.threshold(tight_gray, threshold, 255, cv2.THRESH_BINARY)
+                enlarged = cv2.resize(binary, None, fx=1, fy=1.3, interpolation=cv2.INTER_CUBIC)
+                frame = cv2.cvtColor(enlarged, cv2.COLOR_GRAY2BGR)
+                readings.append(self.ctx.ocr.run_ocr_single_line(frame).replace(' ', ''))
+            if readings == [expected, expected]:
+                return True
         height, width = cell.shape[:2]
         progress = cell[int(height * .32):int(height * .67), int(width * .18):int(width * .82)]
         if not progress.size:
             return False
         gray = cv2.cvtColor(progress, cv2.COLOR_BGR2GRAY)
-        expected = next(iter(candidates))
         for threshold in (160, 180):
             _, binary = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY)
             binary = cv2.copyMakeBorder(binary, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=0)
@@ -103,17 +117,18 @@ class GamepadRiduWeekly(_GamepadRewardOperation):
         if area is None:
             return [], [], [], list(range(1, 10))
         image, results = area
-        words: list[list[str]] = [[] for _ in range(9)]
+        words: list[list[tuple[str, Rect]]] = [[] for _ in range(9)]
         for text, matches in results.items():
             for match in matches:
                 row = min(2, int(match.center.y * 3 / image.shape[0]))
                 column = min(2, int(match.center.x * 3 / image.shape[1]))
-                words[row * 3 + column].append(text.replace(' ', ''))
+                words[row * 3 + column].append((text.replace(' ', ''), match.rect))
         completed: list[int] = []
         unfinished: list[int] = []
         claimable: list[int] = []
         unknown: list[int] = []
-        for index, texts in enumerate(words, start=1):
+        for index, entries in enumerate(words, start=1):
+            texts = [text for text, _ in entries]
             if any(text == '完成' or 'BINGO' in text.upper().replace('0', 'O') for text in texts):
                 completed.append(index)
                 continue
@@ -134,7 +149,14 @@ class GamepadRiduWeekly(_GamepadRewardOperation):
                     row * height // 3:(row + 1) * height // 3,
                     column * width // 3:(column + 1) * width // 3,
                 ]
-                if not values and self._confirmed_unfinished_progress(cell, texts):
+                boxes = [rect for text, rect in entries if re.fullmatch(r'\d1\d', text)]
+                tight_progress = None
+                if len(boxes) == 1:
+                    rect = boxes[0]
+                    tight_progress = image[
+                        max(0, rect.y1 - 2):rect.y2 + 2, max(0, rect.x1 - 2):rect.x2 + 2
+                    ]
+                if not values and self._confirmed_unfinished_progress(cell, texts, tight_progress):
                     unfinished.append(index)
                     continue
                 unknown.append(index)

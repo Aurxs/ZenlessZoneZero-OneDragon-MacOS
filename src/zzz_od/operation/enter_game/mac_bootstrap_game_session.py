@@ -18,6 +18,7 @@ from one_dragon.utils.log_utils import log
 from zzz_od.application.coffee import coffee_app_const
 from zzz_od.application.coffee.coffee_config import CoffeeTransportPoint
 from zzz_od.application.daily_signin import daily_signin_const
+from zzz_od.application.ridu_weekly import ridu_weekly_const
 from zzz_od.application.scratch_card import scratch_card_const
 from zzz_od.operation.gamepad.focus import has_filled_highlight
 
@@ -277,6 +278,15 @@ class MacBootstrapGameSession(Operation):
                 )
                 if config.selected_sign == scratch_card_const.APP_ID:
                     return self.round_success('已确认报刊亭手柄刮刮卡页面')
+        if getattr(self.ctx.run_context, 'current_app_id', None) == ridu_weekly_const.APP_ID:
+            from zzz_od.operation.gamepad.rewards_weekly import GamepadRiduWeekly
+
+            weekly = GamepadRiduWeekly(self.ctx)
+            weekly.last_screenshot = self.last_screenshot
+            if weekly._weekly_visible():
+                return self.round_success('已确认丽都周纪领奖页面')
+            if weekly._daily_visible():
+                return self.round_success('已确认快捷手册日常，继续周纪领奖')
         if getattr(self.ctx, 'macos_resume_lost_void', False):
             if '继续战线肃清' in self._sent_actions and self.ctx.lost_void.in_normal_world(self.last_screenshot):
                 self.ctx.macos_lost_void_resumed = True
