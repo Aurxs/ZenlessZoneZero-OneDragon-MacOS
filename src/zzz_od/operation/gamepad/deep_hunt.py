@@ -11,10 +11,7 @@ from zzz_od.application.charge_plan import charge_plan_const
 from zzz_od.application.notorious_hunt.notorious_hunt_config import (
     NotoriousHuntLevelEnum,
 )
-from zzz_od.operation.gamepad.charge_transport import (
-    charge_mission_names,
-    match_charge_mission,
-)
+from zzz_od.operation.gamepad.charge_transport import charge_mission_names
 from zzz_od.operation.gamepad.focus import has_filled_highlight
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
 from zzz_od.operation.gamepad.notorious_hunt import (
@@ -22,6 +19,7 @@ from zzz_od.operation.gamepad.notorious_hunt import (
     GamepadHuntPrepare,
     GamepadHuntResultExit,
     GamepadNotoriousHunt,
+    hunt_title_selected,
 )
 from zzz_od.operation.gamepad.simulation_preset import (
     read_preset_area,
@@ -120,12 +118,6 @@ def deep_hunt_enabled(ctx: ZContext, screen: MatLike | None) -> bool:
         return False
     words = {text.replace(' ', '') for text in area[1]}
     return 'ON' in words and any('深度追猎' in word for word in words)
-
-
-def hunt_title_selected(ctx: ZContext, screen: MatLike | None, target: str) -> bool:
-    """目标标题通过原数据及其明确别名确认。"""
-    title = read_preset_area(ctx, screen, '手柄-副本标题', '恶名狩猎')
-    return title is not None and any(match_charge_mission(text, '恶名狩猎') == target for text in title[1])
 
 
 def deep_target_selected(ctx: ZContext, screen: MatLike | None, target: str) -> bool:

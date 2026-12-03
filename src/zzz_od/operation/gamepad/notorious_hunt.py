@@ -13,18 +13,25 @@ from one_dragon.utils.log_utils import log
 from zzz_od.application.notorious_hunt.notorious_hunt_config import MACOS_HIGHEST_LEVEL
 from zzz_od.operation.compendium.notorious_hunt_move import NotoriousHuntMove
 from zzz_od.operation.gamepad.battle_guide import GamepadBattleGuide
+from zzz_od.operation.gamepad.charge_transport import (
+    charge_mission_aliases,
+    match_charge_mission,
+)
 from zzz_od.operation.gamepad.focus import (
     find_yellow_frames,
     has_filled_highlight,
     text_inside_frame,
 )
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
+from zzz_od.operation.gamepad.simulation_preset import read_preset_area
 from zzz_od.operation.gamepad.transport import find_yellow_focus_frames
 from zzz_od.operation.gamepad.transport_by_compendium import (
     GamepadTransportByCompendium,
 )
 
 if TYPE_CHECKING:
+    from cv2.typing import MatLike
+
     from one_dragon.base.geometry.rectangle import Rect
     from one_dragon.base.operation.operation_base import OperationResult
     from one_dragon.base.operation.operation_round_result import OperationRoundResult
@@ -46,6 +53,16 @@ def validate_macos_hunt_plan(plans: list[ChargePlanItem]) -> str | None:
         if plan.plan_times <= 0 or plan.run_times < 0:
             return '恶名狩猎计划次数必须大于零，已完成次数不能为负'
     return None
+
+
+def hunt_title_selected(ctx: ZContext, screen: MatLike | None, target: str) -> bool:
+    """免费狩猎与深度追猎均按标题区域和图鉴别名确认计划目标。"""
+    title = read_preset_area(ctx, screen, '手柄-副本标题', '恶名狩猎')
+    if title is None:
+        return False
+    expected = match_charge_mission(target, '恶名狩猎')
+    visible = {match_charge_mission(word, '恶名狩猎') for word in title[1]}
+    return expected is not None and visible - {None} == {expected}
 
 
 class GamepadOpenNotoriousHunt(GamepadOperation):
@@ -137,11 +154,8 @@ class GamepadHuntTransport(GamepadOperation):
     @operation_node(name='打开恶名列表', is_start_node=True)
     def open_list(self) -> OperationRoundResult:
         """复用手册入口并核对配置目标。"""
-        category = self.ctx.compendium_service.get_category_data('训练', '恶名狩猎')
-        if category is None or self.target not in {
-            name for item in category.mission_type_list
-            for name in [item.mission_type_name, *item.alias_list]
-        }:
+        aliases = charge_mission_aliases('恶名狩猎')
+        if not any(self.target in variants for variants in aliases.values()):
             return self.round_fail('恶名狩猎目标不在原副本数据中')
         return self.round_by_op_result(GamepadOpenNotoriousHunt(self.ctx).execute())
 
@@ -152,13 +166,23 @@ class GamepadHuntTransport(GamepadOperation):
         nav = self.navigation
         nav.last_screenshot = self.last_screenshot
         if nav._teleport_dialog():
-            return self.round_success()
+            return self.round_success() if self._requested else self.round_fail('传送弹窗来源未确认')
         area = nav._read_area('快捷手册', '手柄-副本列表')
         if area is None:
             return self.round_retry('等待恶名列表', wait=0.5)
         image, words = area
+        warning = nav.handle_story_warning(image, words, self._requested)
+        if warning is not None:
+            return warning
         frames = find_yellow_frames(image)
-        target = nav._text_rect(words, self.target)
+        expected = match_charge_mission(self.target, '恶名狩猎')
+        visible = [(name, match.rect) for word, matches in words.items()
+                   if (name := match_charge_mission(word, '恶名狩猎')) is not None
+                   for match in matches]
+        targets = [rect for name, rect in visible if name == expected]
+        if len(targets) > 1:
+            return self.round_retry('等待唯一的目标条目', wait=0.5)
+        target = targets[0] if targets else None
         cycle = nav._text_rect(words, '周期挑战')
         if cycle is not None and has_filled_highlight(image, cycle, 'yellow'):
             self._scan_direction = 'down'
@@ -193,9 +217,7 @@ class GamepadHuntTransport(GamepadOperation):
             )
             return self.round_retry('等待目标焦点', wait=0.5)
         if target is None and (len(selected_buttons) == 1 or len(frames) == 1):
-            category = self.ctx.compendium_service.get_category_data('训练', '恶名狩猎')
-            known_names = {name for item in category.mission_type_list for name in (item.mission_type_name, *item.alias_list)}
-            visible_names = tuple(sorted(name for name in known_names if nav._text_rect(words, name) is not None))
+            visible_names = tuple(sorted(name for name, _ in visible))
             if visible_names:
                 focus = selected_buttons[0] if selected_buttons else frames[0]
                 return self._scroll_missing_target(focus.center.y, visible_names)
@@ -298,7 +320,7 @@ class GamepadHuntPrepare(GamepadOperation):
         if area is None:
             return self.round_retry('等待挑战入口', wait=0.5)
         words = area[1]
-        if self.navigation._text_rect(words, self.plan.mission_type_name) is None:
+        if not hunt_title_selected(self.ctx, self.last_screenshot, self.plan.mission_type_name):
             return self.round_fail('当前挑战目标与计划不符')
         text = ''.join(words).replace(' ', '')
         match = re.search(r'剩余奖励次数[:：]?(\d)/(\d)', text)

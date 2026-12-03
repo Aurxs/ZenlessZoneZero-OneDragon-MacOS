@@ -39,7 +39,19 @@ def charge_mission_aliases(category_name: str) -> dict[str, tuple[str, ...]]:
     service = CompendiumService()
     service.reload()
     category = service.get_category_data('训练', category_name)
-    return {item.mission_type_name: (item.mission_type_name, *item.alias_list) for item in category.mission_type_list if not item.is_agent_plan} if category else {}
+    aliases: dict[str, tuple[str, ...]] = {}
+    if category is None:
+        return aliases
+    for item in category.mission_type_list:
+        if item.is_agent_plan:
+            continue
+        name = item.mission_type_name
+        variants = [name, *item.alias_list]
+        # iOS 剧情未解锁时会在图鉴简称后显示间隔点和三个问号。
+        if category_name == '恶名狩猎':
+            variants.extend(f'{alias}·???' for alias in item.alias_list if name.startswith(f'{alias}·'))
+        aliases[name] = tuple(variants)
+    return aliases
 
 
 def match_charge_mission(text: str, category_name: str) -> str | None:
@@ -133,6 +145,9 @@ class GamepadChargeTransport(GamepadOperation):
         if area is None:
             return self.round_retry('等待副本列表', wait=0.7)
         image, words = area
+        warning = nav.handle_story_warning(image, words, self._requested)
+        if warning is not None:
+            return warning
         cycle = nav._text_rect(words, '周期挑战')
         if self.category_name == '恶名狩猎' and cycle is not None and has_filled_highlight(image, cycle, 'yellow'):
             self.ctx.controller.btn_tap('dpad_down')

@@ -48,6 +48,7 @@ class GamepadTransportByCompendium(GamepadOperation):
         self._entered_list: bool = False
         self._requested_teleport: bool = False
         self._confirmed_teleport: bool = False
+        self._confirmed_story_warning: bool = False
 
     def handle_init(self) -> None:
         """重复执行前清除一次性按键记录。"""
@@ -57,6 +58,7 @@ class GamepadTransportByCompendium(GamepadOperation):
         self._entered_list = False
         self._requested_teleport = False
         self._confirmed_teleport = False
+        self._confirmed_story_warning = False
 
     def _read_area(
         self, screen_name: str, area_name: str
@@ -108,6 +110,22 @@ class GamepadTransportByCompendium(GamepadOperation):
         """确认当前弹窗确实询问传送。"""
         area = self._read_area('菜单', '手柄-确认弹窗')
         return area is not None and self._text_rect(area[1], '是否立即传送') is not None
+
+    def handle_story_warning(
+        self, image: MatLike, words: dict[str, MatchResultList], requested: bool,
+    ) -> OperationRoundResult | None:
+        """选中计划目标后可能先出现剧透提示，默认确认高亮才按一次 A。"""
+        text = ''.join(words).replace(' ', '')
+        if '游戏剧情有较大关联' not in text or '仍要进入该关卡吗' not in text:
+            return None
+        if not requested:
+            return self.round_fail('剧透提示来源未确认')
+        if not self._confirmed_story_warning:
+            confirm = [item.rect for label, matches in words.items() if label.strip() == '确认' for item in matches]
+            if len(confirm) == 1 and has_filled_highlight(image, confirm[0], 'yellow'):
+                self.ctx.controller.btn_tap('south')
+                self._confirmed_story_warning = True
+        return self.round_retry('等待剧情提示关闭', wait=0.8)
 
     @operation_node(name='检查目标', is_start_node=True)
     def check_target(self) -> OperationRoundResult:
