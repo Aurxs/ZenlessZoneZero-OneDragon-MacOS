@@ -424,7 +424,12 @@ class MacBootstrapGameSession(Operation):
         return self._send_action('选择取消未完成挑战', gamepad_key='dpad_left')
 
     def _prepare_login_event(self) -> OperationRoundResult | None:
-        """可选全新放送先领再退；A、A、B 各自只在对应画面发送一次。"""
+        """按登录活动类型领取或返回，每个动作只在对应画面发送一次。"""
+        if (self._has_text('登录后-活动说明', '提前解锁最新剧情')
+                and self._has_text('登录后-活动卡片', '提前解锁')
+                and self._has_text('登录后-活动按键', 'B')
+                and self._has_text('登录后-活动按键', '返回')):
+            return self._send_action('关闭主线提前解锁提示', gamepad_key='east')
         # 特定版本登录页只返回，不领取或进入网页活动。
         if (self._has_text('登录后-活动说明', '战于黎明之前')
                 and self._has_text('登录后-活动说明', '累计签到7日')
