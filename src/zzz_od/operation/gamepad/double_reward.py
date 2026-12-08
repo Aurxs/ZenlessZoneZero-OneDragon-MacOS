@@ -1,4 +1,4 @@
-"""读取模拟室双倍活动，生成仅本次运行使用的原格式计划。"""
+"""读取模拟室多倍活动，生成仅本次运行使用的原格式计划。"""
 
 from __future__ import annotations
 
@@ -23,12 +23,15 @@ if TYPE_CHECKING:
 
 
 def read_double_reward_count(words: dict[str, MatchResultList]) -> int:
-    """次数必须属于双倍提示同一行，不能误用资源栏或其他进度数字。"""
-    labels = [(text, match) for text, matches in words.items()
-              if '怪物卡' in text and '双倍' in text for match in matches]
+    """次数必须属于怪物卡多倍提示同一行，不能误用资源栏或其他进度数字。"""
+    event_words = [
+        text for text in words if re.search(r'[双二三]倍', ''.join(text.split())) is not None
+    ]
+    labels = [(text, match) for text in event_words
+              if '怪物卡' in ''.join(text.split()) for match in words[text]]
     if not labels:
-        if any('双倍' in text for text in words):
-            raise ValueError('双倍提示格式尚未确认')
+        if event_words:
+            raise ValueError('多倍提示格式尚未确认')
         return 0
     counts: set[int] = set()
     for label, anchor in labels:
@@ -41,7 +44,7 @@ def read_double_reward_count(words: dict[str, MatchResultList]) -> int:
                                     and -30 < match.center.x - anchor.right_bottom.x < 350 for match in matches):
                 counts.add(int(count[1]))
     if len(counts) != 1:
-        raise ValueError('双倍剩余次数无法唯一确认')
+        raise ValueError('多倍剩余次数无法唯一确认')
     return counts.pop()
 
 
@@ -62,7 +65,7 @@ class GamepadCheckDoubleReward(GamepadOperation):
     """读取活动后返回大世界，不编辑原计划、不消耗电量。"""
 
     def __init__(self, ctx: ZContext) -> None:
-        super().__init__(ctx, op_name='手柄检查模拟室双倍活动', timeout_seconds=80)
+        super().__init__(ctx, op_name='手柄检查模拟室多倍活动', timeout_seconds=80)
         self._remaining: int = 0
         self._charge: int | None = None
         self._absent_frames: int = 0
@@ -93,11 +96,11 @@ class GamepadCheckDoubleReward(GamepadOperation):
         if self._remaining == 0:
             self._absent_frames += 1
             if self._absent_frames < 2:
-                return self.round_retry('复核无可用双倍次数', wait=0.8)
+                return self.round_retry('复核无可用多倍次数', wait=0.8)
         else:
             charges = {int(match[1]) for text in compact if (match := re.fullmatch(r'(\d{1,4})/240', text))}
             if len(charges) != 1:
-                return self.round_retry('未确认双倍卡数所需当前电量', wait=0.8)
+                return self.round_retry('未确认多倍活动所需当前电量', wait=0.8)
             self._charge = charges.pop()
         self.save_screenshot(prefix='macos_double_reward_check')
         return self.round_success()
@@ -108,6 +111,6 @@ class GamepadCheckDoubleReward(GamepadOperation):
         result = GamepadCloseTrainingHandbook(self.ctx).execute()
         if not result.success:
             return self.round_by_op_result(result)
-        return self.round_success('双倍活动检查完成', data={
+        return self.round_success('模拟室多倍活动检查完成', data={
             'remaining': self._remaining, 'current_charge': self._charge,
         })

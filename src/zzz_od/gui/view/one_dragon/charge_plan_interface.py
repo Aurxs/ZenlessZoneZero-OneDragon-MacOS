@@ -471,7 +471,11 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         self.double_reward_group = ExpandSettingCardGroup(
             icon=FluentIcon.FLAG,
             title='多倍活动',
-            content='开启后，自动识别并执行多倍活动；执行数量取活动剩余数量与当前电量可承担数量的较小值',
+            content=(
+                'Mac 仅支持实战模拟室多倍活动；区域巡防多倍活动待手柄画面验证'
+                if sys.platform == 'darwin' else
+                '开启后，自动识别并执行多倍活动；执行数量取活动剩余数量与当前电量可承担数量的较小值'
+            ),
         )
         self.content_widget.add_widget(self.double_reward_group)
 
@@ -495,16 +499,18 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         self.double_reward_group.addSettingCard(
             self.combat_simulation_double_reward_config_card
         )
-        self.area_patrol_double_reward_config_card = MultiRewardEventConfigCard(
-            self.ctx,
-            category_name='区域巡防',
-        )
-        self.area_patrol_double_reward_config_card.changed.connect(
-            self.set_area_patrol_double_reward_config
-        )
-        self.double_reward_group.addSettingCard(
-            self.area_patrol_double_reward_config_card
-        )
+        self.area_patrol_double_reward_config_card: MultiRewardEventConfigCard | None = None
+        if sys.platform == 'win32':
+            self.area_patrol_double_reward_config_card = MultiRewardEventConfigCard(
+                self.ctx,
+                category_name='区域巡防',
+            )
+            self.area_patrol_double_reward_config_card.changed.connect(
+                self.set_area_patrol_double_reward_config
+            )
+            self.double_reward_group.addSettingCard(
+                self.area_patrol_double_reward_config_card
+            )
 
         self.cancel_btn = PushButton(icon=FluentIcon.CANCEL, text=gt('撤销'))
         self.cancel_btn.setEnabled(False)
@@ -554,9 +560,10 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         self.combat_simulation_double_reward_config_card.init_with_plan(
             self.config.combat_simulation_double_reward_config
         )
-        self.area_patrol_double_reward_config_card.init_with_plan(
-            self.config.area_patrol_double_reward_config
-        )
+        if self.area_patrol_double_reward_config_card is not None:
+            self.area_patrol_double_reward_config_card.init_with_plan(
+                self.config.area_patrol_double_reward_config
+            )
 
         self.loop_opt.init_with_adapter(get_prop_adapter(self.config, 'loop'))
         self.skip_plan_opt.init_with_adapter(get_prop_adapter(self.config, 'skip_plan'))
@@ -566,8 +573,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         if hasattr(self, 'macos_reserve_opt'):
             self._refresh_macos_reserve_limit()
 
-        self.combat_simulation_double_reward_config_card.setEnabled(self.config.double_reward)
-        self.area_patrol_double_reward_config_card.setEnabled(self.config.double_reward)
+        self.on_double_reward_changed(self.config.double_reward)
 
     @staticmethod
     def _reserve_day() -> date:
@@ -603,7 +609,8 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
     def on_double_reward_changed(self, value: bool) -> None:
         self.combat_simulation_double_reward_config_card.setEnabled(value)
-        self.area_patrol_double_reward_config_card.setEnabled(value)
+        if self.area_patrol_double_reward_config_card is not None:
+            self.area_patrol_double_reward_config_card.setEnabled(value)
 
     def set_combat_simulation_double_reward_config(self, config: ChargePlanItem) -> None:
         self.config.combat_simulation_double_reward_config = config
