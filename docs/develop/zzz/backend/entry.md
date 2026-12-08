@@ -52,6 +52,8 @@ uv run python -m zzz_od.backend.entry.server --host 127.0.0.1 --port 23001
 
 路由分两层注册：`http/routes.py` 注册基础 `/game/*` handler，`http/service_routes.py` 注册应用运行、自定义 op 与 `/health`。每个端点的语义见 [http.md](http.md)。
 
+Mac 的打开游戏入口使用原 PlayCover 手柄准备流程；`key_tap` 只接受手柄键名，如 `xbox_a`。PC 画面路由、坐标点击、鼠标拖拽、文本输入和关闭游戏只在 Windows 注册，Mac 不提供只打开不登录的模式。
+
 CLI 参数：
 
 - `--host`：默认 `127.0.0.1`。

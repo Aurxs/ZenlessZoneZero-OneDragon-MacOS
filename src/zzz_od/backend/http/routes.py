@@ -13,6 +13,7 @@
 """
 
 import asyncio
+import sys
 from dataclasses import asdict
 
 from mcp.server import MCPServer
@@ -145,9 +146,9 @@ async def handle_game_enter(backend: ZzzBackendContext, request: Request | None 
     block = True
     if request is not None:
         block = request.query_params.get('block', 'true').lower() != 'false'
-    from zzz_od.operation.enter_game.open_and_enter_game import OpenAndEnterGame
+    from zzz_od.operation.enter_game.game_session_entry import create_game_session_entry
 
-    ok, future = backend.start_run('http', lambda ctx: OpenAndEnterGame(ctx))
+    ok, future = backend.start_run('http', create_game_session_entry)
     if not ok:
         return JSONResponse(backend.run_refusal_response('先 /game/status 查状态,或 /game/stop 停止'))
     if not block:
@@ -249,7 +250,8 @@ def register_http_routes(mcp: MCPServer, backend: ZzzBackendContext) -> None:
         """POST /game/stop 路由分发：委托 ``handle_game_stop``。"""
         return await handle_game_stop(backend, request)
 
-    @mcp.custom_route("/game/close", methods=["POST"])
-    async def _game_close(request: Request) -> Response:
-        """POST /game/close 路由分发：委托 ``handle_game_close``。"""
-        return await handle_game_close(backend, request)
+    if sys.platform == 'win32':
+        @mcp.custom_route("/game/close", methods=["POST"])
+        async def _game_close(request: Request) -> Response:
+            """POST /game/close 路由分发：委托 ``handle_game_close``。"""
+            return await handle_game_close(backend, request)

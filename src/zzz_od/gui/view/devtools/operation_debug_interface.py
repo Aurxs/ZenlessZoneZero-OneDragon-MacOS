@@ -1,4 +1,5 @@
 import os.path
+import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
@@ -71,6 +72,7 @@ class OperationDebugInterface(AppRunInterface):
         )
         self.background_mode_opt.value_changed.connect(self._on_background_mode_changed)
         top_widget.add_widget(self.background_mode_opt)
+        self.background_mode_opt.setVisible(sys.platform == 'win32')
 
         return top_widget
 
@@ -87,8 +89,9 @@ class OperationDebugInterface(AppRunInterface):
         )
         self._update_auto_battle_config_opts()
         self.config_opt.setValue(self.config.operation_template)
-        self.background_mode_opt.init_with_adapter(self.ctx.battle_assistant_config.get_prop_adapter('background_mode'))
-        self._on_background_mode_changed(self.ctx.battle_assistant_config.background_mode)
+        if sys.platform == 'win32':
+            self.background_mode_opt.init_with_adapter(self.ctx.battle_assistant_config.get_prop_adapter('background_mode'))
+            self._on_background_mode_changed(self.ctx.battle_assistant_config.background_mode)
         self.repeat_opt.setValue(self.config.repeat_enabled)
 
     def _update_auto_battle_config_opts(self) -> None:
@@ -129,7 +132,7 @@ class OperationDebugInterface(AppRunInterface):
         self._update_auto_battle_config_opts()
 
     def _on_background_mode_changed(self, value: bool) -> None:
-        if value and not check_background_mode_available(self):
+        if sys.platform == 'win32' and value and not check_background_mode_available(self):
             self.background_mode_opt.setValue(False, emit_signal=False)
             if self.background_mode_opt.adapter is not None:
                 self.background_mode_opt.adapter.set_value(False)

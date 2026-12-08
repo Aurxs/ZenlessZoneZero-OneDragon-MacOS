@@ -1,4 +1,5 @@
 import os
+import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
@@ -10,7 +11,6 @@ from qfluentwidgets import (
     PushButton,
 )
 
-from one_dragon.base.controller.pc_button import pc_button_utils
 from one_dragon.base.web.common_downloader import (
     CommonDownloader,
     CommonDownloaderParam,
@@ -25,6 +25,8 @@ from one_dragon_qt.services.download_queue_service import (
 
 def _open_installer(save_path: str) -> bool:
     """打开本地安装包；用户取消 UAC 等情况记日志而不抛出异常。"""
+    if sys.platform != 'win32':
+        return False
     try:
         os.startfile(save_path)  # noqa: S606
         return True
@@ -45,6 +47,8 @@ def enqueue_vigembus_installer(parent: QWidget) -> str | None:
 
     :return: 'queued' 已加入队列 / 'opened' 已打开本地安装包 / 'open_failed' 打开失败 / None 队列不可用
     """
+    if sys.platform != 'win32':
+        return None
     window = parent.window()
     queue = getattr(window, 'download_queue', None)
     ctx = getattr(window, 'ctx', None)
@@ -113,6 +117,11 @@ def check_background_mode_available(parent: QWidget) -> bool:
 
     :return: 是否可用
     """
+    if sys.platform != 'win32':
+        return False
+
+    from one_dragon.base.controller.pc_button import pc_button_utils
+
     if not pc_button_utils.is_vigembus_driver_installed():
         bar = InfoBar(
             icon=InfoBarIcon.WARNING,

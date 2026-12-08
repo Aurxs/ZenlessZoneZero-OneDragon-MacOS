@@ -9,7 +9,6 @@ from one_dragon.base.operation.operation_round_result import OperationRoundResul
 from one_dragon.utils.i18_utils import gt
 from one_dragon.utils.log_utils import log
 from zzz_od.context.zzz_context import ZContext
-from zzz_od.operation.enter_game.auto_hdr import DisableAutoHDR, EnableAutoHDR
 
 
 class OpenGame(Operation):
@@ -22,6 +21,11 @@ class OpenGame(Operation):
     @operation_node(name='打开游戏', is_start_node=True, screenshot_before_round=False)
     def open_game(self) -> OperationRoundResult:
         """禁用自动 HDR + 启动游戏 exe。"""
+        if sys.platform != 'win32':
+            return self.round_fail('仅 Windows 支持打开游戏但不登录')
+
+        from zzz_od.operation.enter_game.auto_hdr import DisableAutoHDR
+
         hdr_op = DisableAutoHDR(self.ctx)
         hdr_op.execute()
 
@@ -64,6 +68,8 @@ class OpenGame(Operation):
         """等游戏窗口就绪 → 激活窗口 + 恢复 HDR。"""
         self.ctx.controller.init_game_win()
         if self.ctx.controller.is_game_window_ready:
+            from zzz_od.operation.enter_game.auto_hdr import EnableAutoHDR
+
             self.ctx.controller.active_window()
             hdr_op = EnableAutoHDR(self.ctx)
             hdr_op.execute()

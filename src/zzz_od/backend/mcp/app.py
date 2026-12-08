@@ -17,6 +17,7 @@ od-dev-write-backend skill（公共仓 OneDragon-Skills）。
 """
 
 import asyncio
+import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -68,6 +69,7 @@ from zzz_od.backend.schemas import (
     ScreenNamesOut,
     WindowStatusOut,
 )
+from zzz_od.operation.enter_game.game_session_entry import create_game_session_entry
 
 if TYPE_CHECKING:
     from one_dragon.base.operation.operation_base import OperationResult
@@ -76,22 +78,26 @@ if TYPE_CHECKING:
 def make_open_game(backend: ZzzBackendContext) -> Callable:
     """构造 ``open_game`` tool(模块级,便于独立测试)。
 
-    enter=True(默认)跑 ``OpenAndEnterGame``(打开+自动登录,到大世界);
-    enter=False 跑 ``OpenGame``(打开+等窗口就绪,停在打开游戏 ready 态,不登录)。
+    enter=True(默认)走当前平台的游戏准备流程；
+    enter=False 只支持 Windows，打开后停在待登录画面。
     """
     async def open_game(
-        enter: Annotated[bool, Field(description="True=打开+自动登录到大世界;False=只打开停在 ready 态不登录")] = True,
+        enter: Annotated[bool, Field(description="True=准备游戏会话；False=只打开不登录（仅 Windows）")] = True,
         block: Annotated[bool, Field(description="True=阻塞到完成;False=立刻返回,用 get_run_status 查进度")] = True,
     ) -> RunStartOut | RunFinishOut:
         """打开游戏(可选自动登录)。长耗时,需交互式桌面。操作类(会启动游戏进程,可能登录)。
 
-        enter=False 只打开 + 等窗口就绪,停在「打开游戏」ready 态(不登录),
-        供调用方分步驱动登录流程。
+        Mac 使用 PlayCover 的手柄准备流程。Windows 可用 enter=False 停在待登录画面。
         单跑道:已有运行时受理被拒(RunStartRefusedError,可先 stop_run 再重试)。
         """
-        from zzz_od.operation.enter_game.open_and_enter_game import OpenAndEnterGame
-        from zzz_od.operation.enter_game.open_game import OpenGame
-        op_factory = (lambda ctx: OpenGame(ctx)) if not enter else (lambda ctx: OpenAndEnterGame(ctx))
+        if enter:
+            op_factory = create_game_session_entry
+        else:
+            if sys.platform != 'win32':
+                raise NotImplementedError('仅 Windows 支持打开游戏但不登录')
+            from zzz_od.operation.enter_game.open_game import OpenGame
+
+            op_factory = OpenGame
         ok, future = backend.start_run('mcp', op_factory)
         if not ok:
             raise backend.run_refusal_error('先 get_run_status 查状态,或 stop_run 停止')
@@ -289,7 +295,6 @@ def create_mcp_server(backend: ZzzBackendContext, name: str = "zzz_od") -> MCPSe
         """
         return ScreenDetailOut.from_backend(backend.get_screen_detail(screen_name))
 
-    @mcp.tool(annotations=ToolAnnotations(title="按路由导航画面"))  # 操作类:实际点击游戏
     def goto_screen(
         target_screen_name: Annotated[str, Field(description="目标画面名，与画面建档的 screen_name 完全一致(中文)；全量名单用 list_screen_names 查")],
         max_steps: Annotated[int, Field(description="最多点击次数(防路由环 / 坏边打转)", ge=1, le=30)] = 10,
@@ -309,7 +314,6 @@ def create_mcp_server(backend: ZzzBackendContext, name: str = "zzz_od") -> MCPSe
         """
         return GotoScreenOut.from_backend(backend.goto_screen(target_screen_name, max_steps))
 
-    @mcp.tool(annotations=ToolAnnotations(destructive_hint=True, title="关闭游戏"))  # 操作类+破坏性:关游戏
     def close_game() -> str:
         """关闭游戏窗口(发关闭信号,秒级)。操作类,破坏性(游戏会被关闭)。
 
@@ -317,7 +321,6 @@ def create_mcp_server(backend: ZzzBackendContext, name: str = "zzz_od") -> MCPSe
         """
         return backend.close_game()
 
-    @mcp.tool(annotations=ToolAnnotations(title="点击游戏坐标"))  # 操作类:操作游戏点击(非破坏)
     def click_game(
         x: float, y: float,
         press_time: Annotated[float, Field(description="按住时长(秒);默认 0.1(游戏识别下限,0=极短按可能无效)")] = 0.1,
@@ -350,7 +353,6 @@ def create_mcp_server(backend: ZzzBackendContext, name: str = "zzz_od") -> MCPSe
         """
         return backend.key_tap(key, press_time)
 
-    @mcp.tool(annotations=ToolAnnotations(title="鼠标拖拽"))  # 操作类:鼠标拖拽(非破坏)
     def drag(
         x1: float, y1: float, x2: float, y2: float,
         duration: Annotated[float, Field(description="拖拽耗时(秒),默认 1.0")] = 1.0,
@@ -367,7 +369,6 @@ def create_mcp_server(backend: ZzzBackendContext, name: str = "zzz_od") -> MCPSe
         """
         return backend.drag(x1, y1, x2, y2, duration)
 
-    @mcp.tool(annotations=ToolAnnotations(title="输入文本"))  # 操作类:文本输入(非破坏)
     def input_text(
         text: Annotated[str, Field(description="要输入的文本(账号/密码/兑换码等)")],
         use_clipboard: Annotated[bool | None, Field(description="None=跟随 game_config.type_input_way;True=强制剪贴板;False=强制逐键")] = None,
@@ -375,9 +376,17 @@ def create_mcp_server(backend: ZzzBackendContext, name: str = "zzz_od") -> MCPSe
         """向当前焦点输入框输入文本(账号/密码等)。操作类(会控制游戏),需游戏窗口就绪。
 
         需先用 click_game 点击输入框聚焦。
-        仅支持 Windows；Mac 返回未支持，不激活窗口或使用剪贴板。
+        仅在 Windows 注册本工具。
         """
         return InputTextOut.from_backend(backend.input_text(text, use_clipboard))
+
+    # PC 画面路由和桌面操作没有手柄路径，因此只在 Windows 提供。
+    if sys.platform == 'win32':
+        mcp.tool(annotations=ToolAnnotations(title="按路由导航画面"))(goto_screen)
+        mcp.tool(annotations=ToolAnnotations(destructive_hint=True, title="关闭游戏"))(close_game)
+        mcp.tool(annotations=ToolAnnotations(title="点击游戏坐标"))(click_game)
+        mcp.tool(annotations=ToolAnnotations(title="鼠标拖拽"))(drag)
+        mcp.tool(annotations=ToolAnnotations(title="输入文本"))(input_text)
 
     # 运行类 / 查询类工厂 tool:annotations(含 title)在注册时传(函数定义在 service_app.py)
     mcp.tool(annotations=ToolAnnotations(title="打开游戏"))(make_open_game(backend))
