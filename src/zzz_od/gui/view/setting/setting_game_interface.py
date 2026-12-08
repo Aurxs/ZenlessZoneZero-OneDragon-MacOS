@@ -5,7 +5,6 @@ from PySide6.QtWidgets import QWidget
 from qfluentwidgets import (
     ColorDialog,
     FluentIcon,
-    InfoBar,
     PushButton,
     SettingCardGroup,
     ToolTipFilter,
@@ -25,6 +24,7 @@ from one_dragon_qt.overlay.overlay_config import (
     HudFontSizeEnum,
     OverlayConfig,
 )
+from one_dragon_qt.utils.gamepad_hint import check_background_mode_available
 from one_dragon_qt.widgets.column import Column
 from one_dragon_qt.widgets.combo_box import ComboBox
 from one_dragon_qt.widgets.level_slider import LevelSlider
@@ -469,26 +469,10 @@ class SettingGameInterface(VerticalScrollInterface):
             manager.reload_config()
 
     def _on_background_mode_changed(self, value: bool) -> None:
-        """后台模式开关变更时检查 vgamepad 是否可用。"""
-        if not value:
-            return
-
-        if sys.platform == 'win32':
-            from one_dragon.base.controller.pc_button import pc_button_utils
-
-            if pc_button_utils.is_vgamepad_installed():
-                return
-            content = '未检测到 vgamepad / ViGEmBus，请先安装虚拟手柄驱动'
-        else:
-            content = '当前平台暂不支持此后台模式'
-
-        self.background_mode_switch.setValue(False, emit_signal=False)
-        self.ctx.game_config.background_mode = False
-        InfoBar.warning(
-            title='后台模式不可用',
-            content=content,
-            parent=self, duration=5000,
-        )
+        """仅在 Windows 启用后台模式时检查驱动。"""
+        if sys.platform == 'win32' and value and not check_background_mode_available(self):
+            self.background_mode_switch.setValue(False, emit_signal=False)
+            self.ctx.game_config.background_mode = False
 
     def _on_hdr_enable_clicked(self) -> None:
         self.hdr_btn_enable.setEnabled(False)
