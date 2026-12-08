@@ -30,7 +30,7 @@
 
 ## 固定来源与许可
 
-- [OJD 0.7.1](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases/0.7.1)（上游已于 2026-12-06 迁至 GitLab；本机已安装的官方 `0.6.0-alpha.1` 仍保持兼容复用）。
+- [OJD 0.7.1](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases/0.7.1)（上游已于 2026-12-06 迁至 GitLab；已安装的官方 `0.6.0-alpha.1` 仍可复用）。
 - 官方 DMG：`OpenJoystickDriver-0.7.1-macOS.dmg`，16,739,830 字节，SHA-256 `a11fe42bfbad6135acabcfa331ef7b2e93252e70dcdb093245131f580063d0d8`。
 - 签名身份：`com.openjoystickdriver`，作者 Team `9PQP6CDMQT`，虚拟设备 persona `GameControllerCompatible`，Xbox Series Bluetooth `045E:0B13`。
 - 许可：`0.7.0` 起为 [MIT OR Apache-2.0](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/blob/0.7.1/LICENSE) 双许可，Copyright (c) 2026 Krystian J.。下载原包并保留原内容及版权；若未来随项目离线分发，也须附带该许可与依赖声明。
@@ -40,6 +40,8 @@
 这一步提供源码 GUI 中的一键依赖配置入口。Mac 总安装包、签名、公证和卸载流程仍属于发行阶段，不能把本入口当作完整安装器已经交付。外部 OJD 服务的 CLI 仍没有逐帧设备创建回执，连接存活不能替代 GameController 与游戏实际识别验证。
 
 ## 本机验证记录
+
+2026-12-08 已将本机 OJD 从 `0.6.0-alpha.1` 更新到 `0.7.1`。官方包通过 SHA-256、作者签名、虚拟 HID 权限和 Gatekeeper 检查，旧包保留备份。应用路径及项目命令链接保持不变；生产客户端读取到 `Running / 0.7.1`，建立并关闭中立连接。此次未运行游戏或验证游戏内按键。
 
 2026-10-25 已完成：新版源码 GUI 启动，一键配置复用现有官方包、保存项目命令入口、启用按需启动；OJD 从未运行状态由 GUI 后台启动，手柄连接成功，所有按键释放。`codesign` 通过作者 Team 和虚拟 HID 权限核对；在沙箱外进行只读 `spctl` 检查，结果为 `accepted / Notarized Developer ID`。未重装已有 OJD、未注册 USB 扩展。
 
