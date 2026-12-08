@@ -18,7 +18,9 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-EXPECTED_VERSION = '0.6.0-alpha.1'
+EXPECTED_VERSION = '0.7.1'
+SUPPORTED_VERSIONS: tuple[str, ...] = ('0.7.1', '0.6.0-alpha.1')
+SUPPORTED_VERSION_TEXT = ' / '.join(SUPPORTED_VERSIONS)
 BUTTONS = (
     'South', 'East', 'West', 'North', 'LeftShoulder', 'RightShoulder',
     'LeftTrigger', 'RightTrigger', 'Back', 'Start', 'LeftStickClick',
@@ -112,12 +114,21 @@ def read_command(command: list[str], log: JsonLog, name: str) -> subprocess.Comp
     return result
 
 
+def match_supported_version(value: object) -> str | None:
+    """匹配受支持的 OJD 版本号，兼容 0.7.1 的 +build 元数据后缀。"""
+    if not isinstance(value, str):
+        return None
+    for version in SUPPORTED_VERSIONS:
+        if re.search(rf'(?<![\w.]){re.escape(version)}(?![\w.-])', value) is not None:
+            return version
+    return None
+
+
 def preflight(ojd: str, log: JsonLog, require_running: bool) -> bool:
     """解析服务状态；退出码零不等于服务正在运行。"""
     version = read_command([ojd, '--version'], log, 'version').stdout.strip()
-    matched = re.search(r'(?<![\w.])0\.6\.0-alpha\.1(?![\w.+-])', version)
-    if matched is None:
-        raise ProbeError(f'本工具仅核对过 OJD {EXPECTED_VERSION}，实际为 {version!r}')
+    if match_supported_version(version) is None:
+        raise ProbeError(f'本工具仅核对过 OJD {SUPPORTED_VERSION_TEXT}，实际为 {version!r}')
     result = read_command(
         [ojd, '--json', '--no-input', '--no-color', '--timeout', '2', 'status'],
         log, 'status_command',
@@ -132,8 +143,8 @@ def preflight(ojd: str, log: JsonLog, require_running: bool) -> bool:
     log.emit('service_state', state=state, running=running, report=report)
     if require_running and not running:
         raise ProbeError('OJD 服务未运行；本工具不会自动启动服务')
-    if require_running and service.get('version') != EXPECTED_VERSION:
-        raise ProbeError(f'服务版本必须为 {EXPECTED_VERSION}，实际为 {service.get("version")!r}')
+    if require_running and match_supported_version(service.get('version')) is None:
+        raise ProbeError(f'服务版本必须为 {SUPPORTED_VERSION_TEXT}，实际为 {service.get("version")!r}')
     return running
 
 

@@ -46,9 +46,9 @@ xcrun swiftc -module-cache-path .debug/macos/swift-module-cache tools/macos/game
 
 ## 查询固定版本 OJD
 
-Python 工具仅使用标准库。先按发行包说明人工安装并检查 **OJD 0.6.0-alpha.1** 的签名和授权；工具不会下载、安装或自动启动 OJD 服务。
+Python 工具仅使用标准库。先按发行包说明人工安装并检查 **OJD 0.7.1**（兼容已有 `0.6.0-alpha.1`）的签名和授权；工具不会下载、安装或自动启动 OJD 服务。
 
-通过 OJD 的命令行工具安装入口创建官方 `/usr/local/bin/ojd` 符号链接，然后把该链接传给 `--ojd`；也可人工创建名为 `ojd` 的链接。发行包内的 `OpenJoystickDriver.app/Contents/MacOS/OpenJoystickDriver` 同时承载 GUI 和 CLI，[入口源码](https://github.com/xsyetopz/OpenJoystickDriver/blob/3552be925d7dacef3fd895ac0c6cbf39e9d3cd70/Sources/OpenJoystickDriver/main.swift#L11) 仅在 `argv[0]` 的文件名为 `ojd` 时运行 CLI。工具保留链接的绝对路径，不解析成 app 主程序路径；文件名不是 `ojd` 的入口会被拒绝，以免误开 GUI。
+通过 OJD 的命令行工具安装入口创建官方 `/usr/local/bin/ojd` 符号链接，然后把该链接传给 `--ojd`；也可人工创建名为 `ojd` 的链接。发行包内的 `OpenJoystickDriver.app/Contents/MacOS/OpenJoystickDriver` 同时承载 GUI 和 CLI，[入口源码](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/blob/0.7.1/Sources/OpenJoystickDriver/main.swift) 仅在 `argv[0]` 的文件名为 `ojd` 时运行 CLI。工具保留链接的绝对路径，不解析成 app 主程序路径；文件名不是 `ojd` 的入口会被拒绝，以免误开 GUI。
 
 ```shell
 python3 tools/macos/gamepad_probe.py --ojd /usr/local/bin/ojd > .debug/macos/ojd-status.jsonl

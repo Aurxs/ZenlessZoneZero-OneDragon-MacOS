@@ -120,9 +120,16 @@ git remote set-url origin https://github.com/Aurxs/ZenlessZoneZero-OneDragon-Mac
 
 打开 **设置 → 手柄 → 手柄服务**：
 
-1. 点击 **一键配置**，安装或复用 OJD 官方组件，并自动保存路径、开启自动启动。
+1. 点击 **一键配置**，自动从 OJD 官方 GitLab 发布页下载并安装 `0.7.1`（或复用已安装的受支持官方版本），同时保存项目内 `ojd` 路径并开启自动启动。
 2. 按系统提示完成管理员授权及输入权限；点击 **检查** 核对服务状态。
 3. 点击 **连接手柄**，确认显示“已连接，可以开始准备游戏”。无需另开 OJD GUI 或创建第二个手柄。
+
+**如果“一键配置”因网络原因下载失败，可手动安装 OJD：**
+
+1. 打开 [OJD 0.7.1 GitLab 发布页](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases/0.7.1)，下载 `OpenJoystickDriver-0.7.1-macOS.dmg`。
+2. 双击打开 DMG，将 `OpenJoystickDriver.app` 拖入 `/Applications`（应用程序）目录；已有旧版本且不再需要时先退出并替换。
+3. 回到一条龙 **设置 → 手柄 → 手柄服务**，再次点击 **一键配置**。程序会跳过下载，直接校验 `/Applications/OpenJoystickDriver.app` 的官方签名与版本，并自动创建项目内的 `ojd` 入口。
+4. 按上面的第 2、3 步完成授权、**检查** 和 **连接手柄**。
 
 动作按键和界面快捷键也在“设置 → 手柄”，应与游戏内手柄键位一致。
 

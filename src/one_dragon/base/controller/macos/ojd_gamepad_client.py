@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 
     from one_dragon.base.controller.gamepad_input import GamepadSide
 
-_OJD_VERSION = '0.6.0-alpha.1'
+_SUPPORTED_OJD_VERSIONS: tuple[str, ...] = ('0.7.1', '0.6.0-alpha.1')
+_SUPPORTED_OJD_VERSION_TEXT = ' / '.join(_SUPPORTED_OJD_VERSIONS)
 _MINIMUM_BUTTON_PRESS_TIME = 0.1
 _BUTTONS: dict[str, str] = {
     'south': 'South', 'east': 'East', 'west': 'West', 'north': 'North',
@@ -112,16 +113,26 @@ class OjdGamepadClient:
                 right_trigger=self._values.get('right_trigger', 0.0),
             )
 
+    @staticmethod
+    def _match_supported_version(value: object) -> str | None:
+        """匹配受支持的 OJD 版本号，兼容 0.7.1 的 +build 元数据后缀。"""
+        if not isinstance(value, str):
+            return None
+        for version in _SUPPORTED_OJD_VERSIONS:
+            if re.search(rf'(?<![\w.]){re.escape(version)}(?![\w.-])', value) is not None:
+                return version
+        return None
+
     def _executable(self) -> str:
-        """保留 ojd 符号链接名，只检查命令和固定版本。"""
+        """保留 ojd 符号链接名，只检查命令和受支持版本。"""
         found = shutil.which(self.ojd_path)
         if found is None or Path(found).name != 'ojd':
             raise OjdGamepadError('请指定现有 ojd 命令或名为 ojd 的符号链接，不能直接启动 app 主程序')
         executable = str(Path(found).absolute())
         try:
             version = subprocess.run([executable, '--version'], capture_output=True, text=True, timeout=5, check=True)
-            if re.search(r'(?<![\w.])0\.6\.0-alpha\.1(?![\w.+-])', version.stdout) is None:
-                raise OjdGamepadError(f'仅支持 OJD {_OJD_VERSION}，实际为 {version.stdout.strip()!r}')
+            if self._match_supported_version(version.stdout) is None:
+                raise OjdGamepadError(f'仅支持 OJD {_SUPPORTED_OJD_VERSION_TEXT}，实际为 {version.stdout.strip()!r}')
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
             raise OjdGamepadError(f'OJD 检查失败：{error}') from error
         return executable
@@ -158,8 +169,8 @@ class OjdGamepadClient:
                 raise OjdGamepadError(f'OJD 后台启动失败：{error}') from error
         status = self._status(executable)
         service = status['service']
-        if service.get('state') != 'Running' or service.get('version') != _OJD_VERSION:
-            raise OjdGamepadError(f'OJD 服务必须运行且版本为 {_OJD_VERSION}')
+        if service.get('state') != 'Running' or self._match_supported_version(service.get('version')) is None:
+            raise OjdGamepadError(f'OJD 服务必须运行且版本为 {_SUPPORTED_OJD_VERSION_TEXT}')
         return executable
 
     def connect(self) -> None:

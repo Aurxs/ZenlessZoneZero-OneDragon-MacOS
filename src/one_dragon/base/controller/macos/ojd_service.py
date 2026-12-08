@@ -12,11 +12,12 @@ from pathlib import Path
 
 from one_dragon.utils import os_utils
 
-OJD_VERSION = '0.6.0-alpha.1'
-OJD_SHA256 = 'd2b771ffe4382b7bfd218932c7003227216d334a14154e95976c4f114b1c2056'
+OJD_VERSION = '0.7.1'
+SUPPORTED_OJD_VERSIONS: tuple[str, ...] = ('0.7.1', '0.6.0-alpha.1')
+OJD_SHA256 = 'a11fe42bfbad6135acabcfa331ef7b2e93252e70dcdb093245131f580063d0d8'
 OJD_DOWNLOAD_URL = (
-    'https://github.com/xsyetopz/OpenJoystickDriver/releases/download/'
-    f'{OJD_VERSION}/OpenJoystickDriver-{OJD_VERSION}-macOS.dmg'
+    'https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases/'
+    f'{OJD_VERSION}/downloads/OpenJoystickDriver-{OJD_VERSION}-macOS.dmg'
 )
 OJD_APP = Path('/Applications/OpenJoystickDriver.app')
 _SIGNATURE_REQUIREMENT = (
@@ -28,8 +29,9 @@ _SIGNATURE_REQUIREMENT = (
 def verify_ojd_app(app: Path) -> None:
     """同时检查版本、完整包签名、作者团队、虚拟 HID 权限及公证。"""
     info = plistlib.loads((app / 'Contents' / 'Info.plist').read_bytes())
-    if info.get('CFBundleIdentifier') != 'com.openjoystickdriver' or info.get('CFBundleShortVersionString') != OJD_VERSION:
-        raise ValueError(f'只支持官方 OJD {OJD_VERSION}；现有应用保留，请先自行处理版本差异')
+    if info.get('CFBundleIdentifier') != 'com.openjoystickdriver' or info.get('CFBundleShortVersionString') not in SUPPORTED_OJD_VERSIONS:
+        supported = ' / '.join(SUPPORTED_OJD_VERSIONS)
+        raise ValueError(f'只支持官方 OJD {supported}；现有应用保留，请先自行处理版本差异')
     subprocess.run(
         ['codesign', '--verify', '--deep', '--strict', '-R', _SIGNATURE_REQUIREMENT, str(app)],
         capture_output=True, check=True, timeout=20,

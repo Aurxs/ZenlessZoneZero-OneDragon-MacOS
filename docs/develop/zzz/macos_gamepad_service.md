@@ -30,12 +30,12 @@
 
 ## 固定来源与许可
 
-- [OJD 0.6.0-alpha.1](https://github.com/xsyetopz/OpenJoystickDriver/releases/tag/0.6.0-alpha.1)，提交 `3552be925d7dacef3fd895ac0c6cbf39e9d3cd70`。
-- 官方 DMG：`OpenJoystickDriver-0.6.0-alpha.1-macOS.dmg`，29,419,483 字节，SHA-256 `d2b771ffe4382b7bfd218932c7003227216d334a14154e95976c4f114b1c2056`。
+- [OJD 0.7.1](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/releases/0.7.1)（上游已于 2026-12-06 迁至 GitLab；本机已安装的官方 `0.6.0-alpha.1` 仍保持兼容复用）。
+- 官方 DMG：`OpenJoystickDriver-0.7.1-macOS.dmg`，16,739,830 字节，SHA-256 `a11fe42bfbad6135acabcfa331ef7b2e93252e70dcdb093245131f580063d0d8`。
 - 签名身份：`com.openjoystickdriver`，作者 Team `9PQP6CDMQT`，虚拟设备 persona `GameControllerCompatible`，Xbox Series Bluetooth `045E:0B13`。
-- [MIT 许可](https://github.com/xsyetopz/OpenJoystickDriver/blob/3552be925d7dacef3fd895ac0c6cbf39e9d3cd70/LICENSE)，Copyright (c) 2026 Krystian J.。下载原包并保留原内容及版权；若未来随项目离线分发，也须附带该许可与依赖声明。
+- 许可：`0.7.0` 起为 [MIT OR Apache-2.0](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/blob/0.7.1/LICENSE) 双许可，Copyright (c) 2026 Krystian J.。下载原包并保留原内容及版权；若未来随项目离线分发，也须附带该许可与依赖声明。
 - 项目随附完整许可：`assets/third_party/ojd/LICENSE`；官方包内第三方依赖声明原样保留。
-- [作者签名说明](https://github.com/xsyetopz/OpenJoystickDriver/blob/3552be925d7dacef3fd895ac0c6cbf39e9d3cd70/docs/development/signing.md)与 [Apple 虚拟 HID 权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.hid.virtual.device)。复用已签名原包不会把权限转移给项目 Python 或自编译服务。
+- [作者签名说明](https://gitlab.com/xte/openjoystickdriver/OpenJoystickDriver/-/wikis/Signing)与 [Apple 虚拟 HID 权限](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.hid.virtual.device)。复用已签名原包不会把权限转移给项目 Python 或自编译服务。
 
 这一步提供源码 GUI 中的一键依赖配置入口。Mac 总安装包、签名、公证和卸载流程仍属于发行阶段，不能把本入口当作完整安装器已经交付。外部 OJD 服务的 CLI 仍没有逐帧设备创建回执，连接存活不能替代 GameController 与游戏实际识别验证。
 
