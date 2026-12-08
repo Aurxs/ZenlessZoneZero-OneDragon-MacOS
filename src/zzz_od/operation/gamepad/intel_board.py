@@ -11,6 +11,7 @@ import numpy as np
 
 from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
+from zzz_od.operation.gamepad.battle_guide import GamepadBattleGuide
 from zzz_od.operation.gamepad.focus import has_filled_highlight, highlight_mask
 from zzz_od.operation.gamepad.function_guide import GamepadOpenFunction
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
@@ -339,6 +340,8 @@ class GamepadIntelBattle(GamepadOperation):
         self._active: bool = False
         self._blocked_since: float | None = None
         self._capture_gap: bool = False
+        self._battle_guide = GamepadBattleGuide()
+        self._guide_input = False
 
     def execute(self) -> OperationResult:
         """异常、停止和正常结束都先停策略，再结束输入限制。"""
@@ -349,6 +352,9 @@ class GamepadIntelBattle(GamepadOperation):
             if self._scope:
                 self.ctx.controller.end_battle_input_scope()
                 self._scope = False
+            if self._guide_input:
+                self.ctx.controller.pause_input()
+                self._guide_input = False
             self._active = False
 
     @operation_node(name='开始代行战斗', is_start_node=True, node_max_retry_times=5)
@@ -365,6 +371,14 @@ class GamepadIntelBattle(GamepadOperation):
         self._active = True
         return self.round_success()
 
+    def _prepare_guide_input(self) -> None:
+        """战斗策略已停，仅在引导标题、页码和返回提示被确认后释放菜单输入。"""
+        if self._scope:
+            self.ctx.controller.end_battle_input_scope()
+            self._scope = False
+        self.ctx.controller.resume_input()
+        self._guide_input = True
+
     @node_from(from_name='开始代行战斗')
     @operation_node(name='代行战斗中', mute=True, timeout_seconds=600)
     def battle(self) -> OperationRoundResult:
@@ -372,7 +386,8 @@ class GamepadIntelBattle(GamepadOperation):
         battle = self.ctx.auto_battle_context
         if self.last_screenshot is None:
             self._capture_gap = True
-        if self._capture_gap or self.ctx.controller.battle_input_blocked:
+        blocked = self.ctx.controller.battle_input_blocked
+        if self._capture_gap or blocked or self._guide_input:
             self._blocked_since = self._blocked_since or time.monotonic()
             if self._active:
                 battle.stop_auto_battle()
@@ -382,7 +397,25 @@ class GamepadIntelBattle(GamepadOperation):
                 if won is not None:
                     self.save_screenshot(prefix='macos_intel_battle_result')
                     return self.round_success('代行战斗结束', data={'won': won})
-                if self.ctx.controller.refresh_battle_input_scope():
+                if blocked or self._guide_input:
+                    guide = self._battle_guide.handle(self, before_input=self._prepare_guide_input)
+                    if guide is not None:
+                        return guide
+                if self._guide_input:
+                    # 关闭引导不等于恢复战斗。原 HUD 回来之前不运行策略，
+                    # 恢复时重新开启同一个新帧限制。
+                    from zzz_od.controller.macos_battle_input_guard import (
+                        MacBattleHudGuard,
+                    )
+
+                    ready = battle.is_normal_attack_btn_available(self.last_screenshot)
+                    if ready:
+                        self.ctx.controller.begin_battle_input_scope(MacBattleHudGuard(battle))
+                        self._scope = True
+                        self._guide_input = False
+                else:
+                    ready = self.ctx.controller.refresh_battle_input_scope()
+                if ready:
                     battle.resume_auto_battle()
                     self._active = True
                     self._blocked_since = None

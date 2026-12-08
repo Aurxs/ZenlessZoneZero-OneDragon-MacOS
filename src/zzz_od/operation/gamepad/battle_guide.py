@@ -6,6 +6,8 @@ import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from one_dragon.base.operation.operation_round_result import OperationRoundResult
     from zzz_od.operation.zzz_operation import ZOperation
 
@@ -18,7 +20,9 @@ class GamepadBattleGuide:
         self._attempts: int = 0
         self._unreadable: int = 0
 
-    def handle(self, operation: ZOperation) -> OperationRoundResult | None:
+    def handle(
+            self, operation: ZOperation, before_input: Callable[[], None] | None = None,
+    ) -> OperationRoundResult | None:
         """返回 None 表示没有引导，由调用者继续原流程。"""
         image = operation.last_screenshot
         if image is None:
@@ -48,6 +52,8 @@ class GamepadBattleGuide:
         if self._attempts >= 3:
             return operation.round_fail('战斗引导未响应操作，已停止输入')
         key = 'dpad_right' if page[0] < page[1] else 'east'
+        if before_input is not None:
+            before_input()
         ctx.controller.btn_press(key, press_time=0.2)
         ctx.controller.btn_release(key)
         self._attempts += 1
