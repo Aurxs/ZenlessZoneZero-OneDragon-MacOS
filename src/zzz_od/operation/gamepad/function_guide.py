@@ -25,15 +25,25 @@ def themed_intel_focus(image: MatLike) -> list[Rect]:
     mask = highlight_mask(image, 'yellow')
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     frames: list[Rect] = []
-    for contour in contours:
-        x, y, width, height = cv2.boundingRect(contour)
+    boxes = [cv2.boundingRect(contour) for contour in contours]
+    for x, y, width, height in boxes:
         if not (112 <= width <= 145 and 55 <= height <= 90):
             continue
-        part = mask[y:y + height, x:x + width]
-        if (np.count_nonzero(np.any(part[-8:], axis=0)) >= width * 0.65
+        # 3.4 的装饰有时把右描边切成与底边分离的一小段。只合并
+        # 同一高度范围内、紧邻且尺寸符合描边的竖条，不合并 NEW 徽章。
+        right = x + width
+        side_edges = [
+            sx + sw for sx, sy, sw, sh in boxes
+            if 0 <= sx - right <= 6 and 2 <= sw <= 14 and sh >= height * 0.50
+            and y <= sy and sy + sh <= y + height and sx + sw - x <= 145
+        ]
+        if len(side_edges) == 1:
+            right = side_edges[0]
+        part = mask[y:y + height, x:right]
+        if (np.count_nonzero(np.any(part[-8:], axis=0)) >= (right - x) * 0.65
                 and np.count_nonzero(np.any(part[:, :8], axis=1)) >= height * 0.50
                 and np.count_nonzero(np.any(part[:, -8:], axis=1)) >= height * 0.50):
-            frames.append(Rect(x, y, x + width, y + height))
+            frames.append(Rect(x, y, right, y + height))
     return frames
 
 
@@ -66,13 +76,18 @@ class GamepadOpenFunction(_GamepadRewardOperation):
         if name not in ('情报板', '仓库') or screenshot is None:
             return None
         cards = Rect(1225, 350, 1800, 945)
-        footer = Rect(52, 979, 585, 1057)
+        footer_left = Rect(52, 979, 585, 1057)
+        footer_right = Rect(1580, 978, 1905, 1068)
         words = self.ctx.ocr.crop_and_run_ocr(screenshot, cards)
         if not {'COMMUNITY', '仓库', '个人主页', '情报板'}.issubset(words):
             return None
-        hints = self.ctx.ocr.crop_and_run_ocr(screenshot, footer)
-        if not {'导览套件', '选择', '返回'}.issubset(hints):
+        left_hints = self.ctx.ocr.crop_and_run_ocr(screenshot, footer_left)
+        if '导览套件' not in left_hints:
             return None
+        if not {'选择', '返回'}.issubset(left_hints):
+            right_hints = self.ctx.ocr.crop_and_run_ocr(screenshot, footer_right)
+            if not {'选择', '返回'}.issubset(right_hints):
+                return None
         target = words[name]
         if len(target) != 1 or target.max is None:
             return None
