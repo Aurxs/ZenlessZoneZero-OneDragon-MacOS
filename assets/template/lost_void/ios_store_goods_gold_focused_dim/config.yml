@@ -1,0 +1,8 @@
+sub_dir: lost_void
+template_id: ios_store_goods_gold_focused_dim
+template_name: iOS邦布商店暗色高亮商品金币
+template_shape: circle
+auto_mask: true
+point_list:
+- 1508, 758
+- 1521, 758
