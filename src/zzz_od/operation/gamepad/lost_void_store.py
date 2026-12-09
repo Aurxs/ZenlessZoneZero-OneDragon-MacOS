@@ -172,9 +172,7 @@ class GamepadLostVoidBangbooStore(GamepadOperation):
                         if len(candidates) != 1:
                             continue
                         idx, item = candidates[0]
-                        if any(self.round_by_find_area(
-                            self.last_screenshot, '迷失之地-邦布商店', f'{prefix}-{idx}',
-                        ).is_success for prefix in ('手柄-商品金币', '手柄-商品金币高亮')):
+                        if self._goods_gold(idx):
                             item.add_price(int(icon_prefix_price[1]), rect)
         buttons = self.navigation._read_area('迷失之地-邦布商店', '区域-购买按钮')
         area = self.ctx.screen_loader.get_area('迷失之地-邦布商店', '区域-购买按钮')
@@ -193,14 +191,58 @@ class GamepadLostVoidBangbooStore(GamepadOperation):
             if item.store_buy_rect is not None and item.store_price is not None
         ]
 
+    def _goods_gold(self, idx: int) -> bool:
+        """只在该商品的价格槽内匹配金币，不使用钱包图标。"""
+        screen = '迷失之地-邦布商店'
+        if any(self.round_by_find_area(
+            self.last_screenshot, screen, f'{prefix}-{idx}',
+        ).is_success for prefix in ('手柄-商品金币', '手柄-商品金币高亮')):
+            return True
+        # 暗色选中态改变了图标周围的底色；仍以同一价格槽和原置信门槛核对。
+        area = self.ctx.screen_loader.get_area(screen, f'手柄-商品金币高亮-{idx}')
+        if area is None or self.last_screenshot is None:
+            return False
+        return self.ctx.tm.crop_and_match_template(
+            self.last_screenshot, area.rect, 'lost_void', 'ios_store_goods_gold_focused_dim',
+            threshold=area.template_match_threshold,
+        ).max is not None
+
     def _currency_flags(self) -> tuple[bool, bool]:
-        """刷新费用消失时识别商品金币及高亮背景，不用钱包图标代替支付方式。"""
+        """刷新费用消失时使用商品金币；已有血量标记不被后备覆盖。"""
         gold = self.round_by_find_area(self.last_screenshot, '迷失之地-邦布商店', '标识-金币').is_success
         blood = self.round_by_find_area(self.last_screenshot, '迷失之地-邦布商店', '标识-血量').is_success
         if not gold and not blood:
-            gold = any(self.round_by_find_area(self.last_screenshot, '迷失之地-邦布商店', f'{prefix}-{idx}').is_success
-                       for prefix in ('手柄-商品金币', '手柄-商品金币高亮') for idx in range(1, 5))
+            gold = any(self._goods_gold(idx) for idx in range(1, 5))
         return gold, blood
+
+    def _has_focused_buy(self, item: LostVoidArtifactPos) -> bool:
+        """购买按钮必须有同一槽位的 A 提示及黄色填充。"""
+        button = item.store_buy_rect
+        if button is None:
+            return False
+        screen = '迷失之地-邦布商店'
+        button_area = self.navigation._read_area(screen, '区域-购买按钮')
+        region = self.ctx.screen_loader.get_area(screen, '区域-购买按钮')
+        if not button_area or region is None:
+            return False
+        local = Rect(
+            button.x1 - region.rect.x1, button.y1 - region.rect.y1,
+            button.x2 - region.rect.x1, button.y2 - region.rect.y1,
+        )
+        has_prompt = any(
+            text.replace(' ', '').upper() in ('A', 'A购买')
+            and abs(match.center.y - local.center.y) <= local.height * 2
+            and -local.width <= local.center.x - match.center.x <= local.width * 3
+            for text, matches in button_area[1].items() for match in matches
+        )
+        return has_prompt and has_filled_highlight(button_area[0], local, 'yellow')
+
+    def _store_focus(self, goods: list[LostVoidArtifactPos]) -> list[LostVoidArtifactPos]:
+        """售罄橙卡也可能被识别成边框；用实际购买按钮排除假焦点。"""
+        focused = self.common._focused_candidates(goods)
+        if len(focused) > 1:
+            return [item for item in focused if self._has_focused_buy(item)]
+        return focused
 
     @staticmethod
     def parse_price(text: str) -> int | None:
@@ -381,7 +423,7 @@ class GamepadLostVoidBangbooStore(GamepadOperation):
         if not ordered:
             return self._leave()
         target = ordered[0]
-        focused = self.common._focused_candidates(all_goods)
+        focused = self._store_focus(all_goods)
         if len(focused) != 1:
             return self.round_retry('等待商店唯一高亮商品', wait=1)
         if focused[0].artifact.display_name != target.artifact.display_name:
@@ -391,20 +433,7 @@ class GamepadLostVoidBangbooStore(GamepadOperation):
                 else 'dpad_left'
             )
             return self.round_retry('等待原优先级商品进入焦点', wait=0.7)
-        button_area = self.navigation._read_area('迷失之地-邦布商店', '区域-购买按钮')
-        region = self.ctx.screen_loader.get_area('迷失之地-邦布商店', '区域-购买按钮')
-        button = target.store_buy_rect
-        local = Rect(
-            button.x1 - region.rect.x1,
-            button.y1 - region.rect.y1,
-            button.x2 - region.rect.x1,
-            button.y2 - region.rect.y1,
-        )
-        if (
-            not button_area
-            or self.navigation._text_rect(button_area[1], 'A') is None
-            or not has_filled_highlight(button_area[0], local, 'yellow')
-        ):
+        if not self._has_focused_buy(target):
             return self.round_retry('等待商品的A购买提示与高亮按钮', wait=1)
         return self._begin(
             '购买', balance, target.store_price, target.artifact.name, 'south'
