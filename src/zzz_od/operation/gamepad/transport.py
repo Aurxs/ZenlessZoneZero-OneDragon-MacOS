@@ -51,6 +51,54 @@ def find_yellow_focus_frames(
     return frames
 
 
+def find_split_point_focus_frames(image: MatLike) -> list[Rect]:
+    """手柄 A 提示挡住传送点边框时，仅拼合同高度、同一张卡片的两段。"""
+    mask = highlight_mask(image, 'yellow')
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    parts = sorted(cv2.boundingRect(contour) for contour in contours)
+    frames: list[Rect] = []
+    for x, y, w, h in parts:
+        if not (70 <= w <= 180 and 95 <= h <= 145):
+            continue
+        for rx, ry, rw, rh in parts:
+            right, bottom = rx + rw, max(y + h, ry + rh)
+            if not (70 <= rw <= 180 and 95 <= rh <= 145
+                    and abs(y - ry) <= 4 and 1 <= rx - (x + w) <= 45
+                    and 250 <= right - x <= 330 and 115 <= bottom - y <= 145):
+                continue
+            crop = mask[min(y, ry):bottom, x:right]
+            edges = ((crop[:8], 0, .72), (crop[-8:], 0, .6),
+                     (crop[:, :8], 1, .78), (crop[:, -8:], 1, .78))
+            if all(np.count_nonzero(np.any(edge, axis=axis)) / edge.shape[1 - axis] >= limit
+                   for edge, axis, limit in edges):
+                frames.append(Rect(x, min(y, ry), right, bottom))
+    # Mac 公开截图的 UID 遮挡固定覆盖该裁剪区右下角。最右卡片
+    # 只核验实际可见的边，不能把不存在的右下角或底线当作必要条件。
+    privacy_x, privacy_y = 1595, 120
+    if not frames and image.shape[:2] == (147, 1810) and np.all(
+        image[privacy_y:, privacy_x:] == image[privacy_y, privacy_x]
+    ) and np.all(image[privacy_y, privacy_x] == 114):
+        for x, y, w, h in parts:
+            bottom = y + h
+            if not (1490 <= x < privacy_x - 40 and 115 <= h <= 145
+                    and 80 <= w <= 180 and 0 <= y <= 20 and bottom > privacy_y + 8):
+                continue
+            rights = np.flatnonzero(np.mean(mask[y + 19:privacy_y, x + 249:] > 0, axis=0) >= .78)
+            if len(rights) == 0:
+                continue
+            right = int(rights[-1]) + x + 250
+            if not 250 <= right - x <= 330:
+                continue
+            top = mask[y:y + 8, x:right]
+            bottom_edge = mask[bottom - 8:bottom, x:privacy_x]
+            left = mask[y:bottom, x:x + 8]
+            if (np.mean(np.any(top, axis=0)) >= .65
+                    and np.mean(np.any(bottom_edge, axis=0)) >= .75
+                    and np.mean(np.any(left, axis=1)) >= .80):
+                frames.append(Rect(x, y, right, bottom))
+    return frames
+
+
 class GamepadTransport(GamepadOperation):
     """一次只移动一个焦点；未知页、目标不可见或无边框时不猜方向。"""
 
@@ -114,7 +162,8 @@ class GamepadTransport(GamepadOperation):
         """要求完整名称，防止把营业点当成区域名或匹配其他地点。"""
         return [
             matches.max.rect for text, matches in results.items()
-            if text.replace(' ', '').replace('？', '').replace('?', '') == target
+            if (text.replace(' ', '').replace('？', '').replace('?', '') == target
+                or (target == 'H.D.D.' and text.strip() == 'HDD'))
             and matches.max is not None
         ]
 
@@ -127,6 +176,8 @@ class GamepadTransport(GamepadOperation):
             area[0], 250 if point else 550, 330 if point else 700,
             115 if point else 230, 145 if point else 300,
         )
+        if point and not frames:
+            frames = find_split_point_focus_frames(area[0])
         return (frames[0], area[1]) if len(frames) == 1 else None
 
     @staticmethod
