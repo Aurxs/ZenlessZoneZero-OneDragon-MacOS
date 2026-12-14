@@ -207,6 +207,19 @@ class GamepadLostVoidChooseCommon(GamepadOperation):
         )
         return self._gain_notice
 
+    @staticmethod
+    def _has_open_gear_frame(mask: MatLike) -> bool:
+        """双武备的拱顶可能断开，仍须看到同一卡框的双侧长边、底边与部分顶边。"""
+        height, width = mask.shape
+        if not (300 <= width <= 345 and 515 <= height <= 590):
+            return False
+        return bool(
+            np.any(mask[:, :8], axis=1).mean() >= 0.65
+            and np.any(mask[:, -8:], axis=1).mean() >= 0.65
+            and np.any(mask[-25:, :], axis=0).mean() >= 0.8
+            and np.any(mask[:25, :], axis=0).mean() >= 0.2
+        )
+
     def _focused_candidates(
         self, candidates: list[LostVoidArtifactPos]
     ) -> list[LostVoidArtifactPos]:
@@ -223,7 +236,11 @@ class GamepadLostVoidChooseCommon(GamepadOperation):
             for x, y, w, h in [cv2.boundingRect(contour)]
             if 200 <= w <= 650
             and 300 <= h <= 750
-            and cv2.contourArea(contour) / (w * h) > 0.4
+            and (
+                cv2.contourArea(contour) / (w * h) > 0.4
+                or (self._gear_layout and len(candidates) == 2
+                    and self._has_open_gear_frame(mask[y:y + h, x:x + w]))
+            )
         ]
         return [
             item

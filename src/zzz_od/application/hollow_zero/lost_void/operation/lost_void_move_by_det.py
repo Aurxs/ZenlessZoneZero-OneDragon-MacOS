@@ -113,7 +113,7 @@ class LostVoidMoveByDet(ZOperation):
     def __init__(
         self,
         ctx: ZContext,
-        current_region: LostVoidRegionType,
+        current_region: LostVoidRegionType | None,
         target_type: str,
         stop_when_interact: bool = True,
         stop_when_disappear: bool = True,
@@ -139,7 +139,7 @@ class LostVoidMoveByDet(ZOperation):
             timeout_seconds=180,  # 3分钟走不到 基本就是卡死了
         )
 
-        self.current_region: LostVoidRegionType = current_region
+        self.current_region: LostVoidRegionType | None = current_region
         self.target_type: str = target_type
         self.stop_when_interact: bool = stop_when_interact  # 可交互时停止移动
         self.stop_when_disappear: bool = stop_when_disappear  # 目标消失时停止移动

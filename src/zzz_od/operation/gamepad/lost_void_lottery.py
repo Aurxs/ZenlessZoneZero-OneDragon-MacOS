@@ -35,7 +35,9 @@ class GamepadLostVoidLottery(_GamepadRewardOperation):
         if self.last_screenshot is None:
             return self.round_retry('等待抽奖机截图', wait=1)
         if self.ctx.lost_void.in_normal_world(self.last_screenshot):
-            return self.round_success('抽奖机已返回大世界') if self._back_sent else self.round_fail('未确认抽奖机返回来源')
+            if not self._back_sent:
+                return self.round_fail('未确认抽奖机返回来源')
+            return self.round_success('抽奖机已返回大世界', data=None if self._started else '进入时已用完')
         if self._started:
             common = GamepadLostVoidChooseCommon(self.ctx)
             common.last_screenshot = self.last_screenshot

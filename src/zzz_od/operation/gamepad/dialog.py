@@ -12,7 +12,10 @@ from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
 from zzz_od.operation.gamepad.shop import save_shop_frame
 
 if TYPE_CHECKING:
-    from one_dragon.base.matcher.match_result import MatchResult
+    from cv2.typing import MatLike
+
+    from one_dragon.base.geometry.rectangle import Rect
+    from one_dragon.base.matcher.match_result import MatchResult, MatchResultList
     from one_dragon.base.operation.operation_round_result import OperationRoundResult
     from zzz_od.context.zzz_context import ZContext
 
@@ -67,6 +70,14 @@ class GamepadChooseDialogOption(GamepadOperation):
         """按文字行中心比对，不要求单字 A 与中文有相同高度。"""
         return abs(first.center.y - second.center.y) <= max(40, first.h, second.h)
 
+    @staticmethod
+    def find_prompt_icons(ctx: ZContext, image: MatLike, threshold: float) -> MatchResultList:
+        """整段 OCR 漏读按键时，定位对话选项带内的 A 图标。"""
+        return ctx.tm.match_template(image, 'ios_gamepad', 'dialog_a', threshold=threshold)
+
+    def _read_option_words(self, rect: Rect, image: MatLike) -> dict[str, MatchResultList]:
+        return self.ctx.ocr.crop_and_run_ocr(self.last_screenshot, rect)
+
     @operation_node(name='选择对话选项', is_start_node=True, node_max_retry_times=15)
     def choose_option(self) -> OperationRoundResult:
         """唯一当前行与目标都可见后逐行移焦，A 提示同排时只确认一次。"""
@@ -85,7 +96,7 @@ class GamepadChooseDialogOption(GamepadOperation):
         image = self.last_screenshot[rect.y1:rect.y2, rect.x1:rect.x2]
         if not image.size:
             return self._fail('手柄对话选项带为空')
-        results = self.ctx.ocr.crop_and_run_ocr(self.last_screenshot, rect)
+        results = self._read_option_words(rect, image)
         options: list[tuple[str, MatchResult]] = [
             (self._normalized(text), matches.max)
             for text, matches in results.items()
@@ -126,7 +137,7 @@ class GamepadChooseDialogOption(GamepadOperation):
         ]
         if not prompts:
             # 小图标在整段 OCR 中偶尔被漏检，用同一实拍 A 图标补充定位。
-            prompts = list(self.ctx.tm.match_template(image, 'ios_gamepad', 'dialog_a', threshold=self.prompt_threshold))
+            prompts = list(self.find_prompt_icons(self.ctx, image, self.prompt_threshold))
         if not any(prompt.x + prompt.w < current.x and self._same_row(prompt, current) for prompt in prompts):
             return self._fail('目标已高亮但同排 A 提示缺失，未确认')
         if not self._save('选项确认前'):

@@ -69,7 +69,7 @@ class LostVoidRunLevel(ZOperation):
 
     IT_BATTLE: ClassVar[str] = 'xxxx-战斗'
 
-    def __init__(self, ctx: ZContext, region_type: LostVoidRegionType):
+    def __init__(self, ctx: ZContext, region_type: LostVoidRegionType | None):
         """
         迷失之地层间移动操作初始化
 
@@ -115,7 +115,7 @@ class LostVoidRunLevel(ZOperation):
             app_id=lost_void_const.APP_ID,
         )
 
-        self.region_type: LostVoidRegionType = region_type
+        self.region_type: LostVoidRegionType | None = region_type
         self.detector: LostVoidDetector = self.ctx.lost_void.detector
         self.nothing_times: int = 0  # 识别不到内容的次数
         self.restart_count: int = 0  # 重开挑战次数 寻路失败/战斗超时/阵亡共用 每层上限3次
@@ -313,10 +313,7 @@ class LostVoidRunLevel(ZOperation):
         # 优先处理感叹号
         if with_interact:
             self.nothing_times = 0
-            op = self.move_by_det_class(self.ctx, self.region_type, LostVoidDetector.CLASS_INTERACT,
-                                   stop_when_disappear=False,
-                                   allow_arrival_by_interact_btn=self.boss_pre_battle,
-                                   stuck_state=self.stuck_state)
+            op = self._create_interact_move()
             op_result = op.execute()
             if op_result.success:
                 if op_result.status == LostVoidMoveByDet.STATUS_IN_BATTLE:
@@ -410,6 +407,12 @@ class LostVoidRunLevel(ZOperation):
             return self.enter_battle(screenshot_time=time.time(), end_boss_pre_battle=self.boss_pre_battle)
 
         return self.round_wait(status='转动识别目标')
+
+    def _create_interact_move(self) -> LostVoidMoveByDet:
+        return self.move_by_det_class(
+            self.ctx, self.region_type, LostVoidDetector.CLASS_INTERACT, stop_when_disappear=False,
+            allow_arrival_by_interact_btn=self.boss_pre_battle, stuck_state=self.stuck_state,
+        )
 
     @node_from(from_name='非战斗画面识别', status='需要更新优先级')
     @operation_node(name='更新优先级')

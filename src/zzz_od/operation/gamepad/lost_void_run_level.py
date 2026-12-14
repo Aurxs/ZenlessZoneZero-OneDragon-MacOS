@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 
+import cv2
 import numpy as np
 
+from one_dragon.base.matcher.match_result import MatchResult, MatchResultList
 from one_dragon.base.operation.operation import Operation
 from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
@@ -41,9 +43,78 @@ from zzz_od.operation.gamepad.transport_by_compendium import (
 if TYPE_CHECKING:
     from cv2.typing import MatLike
 
+    from one_dragon.base.geometry.rectangle import Rect
     from one_dragon.base.operation.operation_base import OperationResult
     from one_dragon.base.operation.operation_round_result import OperationRoundResult
     from zzz_od.context.zzz_context import ZContext
+
+
+def _read_challenge_dialog(
+    ctx: ZContext, screen: MatLike,
+) -> tuple[LostVoidRegionType | None, str | None]:
+    """从同一帧读取挑战类型、黄色确认焦点与 A 选择提示。"""
+    if getattr(ctx, 'screen_loader', None) is None:
+        return None, None
+    nav = GamepadTransportByCompendium(ctx, '作战', '周期征讨')
+    nav.last_screenshot = screen
+    title = nav._read_area('迷失之地-大世界', '手柄-挑战说明')
+    text = ''.join(title[1]).replace(' ', '') if title is not None else ''
+    kinds = {'无伤': LostVoidRegionType.CHANLLENGE_FLAWLESS,
+             '限时': LostVoidRegionType.CHANLLENGE_TIME_TRAIL,
+             '收割': LostVoidRegionType.CHANLLENGE_ENEMY_TRAIL}
+    matched = [kind for name, kind in kinds.items() if name in text[:16]]
+    if '挑战' not in text or len(matched) != 1:
+        return None, None
+    confirm = nav._read_area('迷失之地-大世界', '手柄-挑战确认')
+    button = nav._text_rect(confirm[1], '确认') if confirm is not None else None
+    if confirm is None or button is None or not has_filled_highlight(confirm[0], button, 'yellow'):
+        return matched[0], '等待挑战确认焦点'
+    prompt = nav._read_area('迷失之地-大世界', '手柄-挑战选择提示')
+    if prompt is None or not all(nav._text_rect(prompt[1], word) is not None for word in ('A', '选择')):
+        return matched[0], '等待挑战的A选择提示'
+    return matched[0], None
+
+
+def is_lost_void_resume_scene(ctx: ZContext, screen: MatLike) -> bool:
+    """续接可能直接回到普通局内画面或挑战说明，实际确认由层间节点完成。"""
+    if ctx.lost_void.in_normal_world(screen):
+        return True
+    kind, pending = _read_challenge_dialog(ctx, screen)
+    return kind is not None and pending is None
+
+
+def _recover_question_option(
+    ctx: ZContext, image: MatLike, words: dict[str, MatchResultList],
+) -> dict[str, MatchResultList]:
+    """局内有时仅给出一个问号，原尺寸 OCR 会漏读；放大后仍须核对图标、文字和焦点。"""
+    if any(text.strip() not in ('', 'A') and hits.max is not None and hits.max.x >= 100
+           for text, hits in words.items()) or getattr(ctx, 'tm', None) is None:
+        return words
+    icons = list(GamepadLostVoidChooseDialogOption.find_prompt_icons(ctx, image, 0.8))
+    if len(icons) != 1:
+        return words
+    icon = icons[0]
+    key_image = image[max(0, icon.y - 3):icon.y + icon.h + 3, max(0, icon.x - 3):icon.x + icon.w + 3]
+    if ctx.ocr.run_ocr_single_line(cv2.resize(key_image, None, fx=3, fy=3)).strip() != 'A':
+        return words
+    # 只截同行图标和选项正文列，避免远处场景文字参与小字检测的缩放。
+    top = max(0, icon.center.y - 48)
+    row = image[top:icon.center.y + 48, :470]
+    magnified = ctx.ocr.run_ocr(cv2.resize(row, None, fx=2, fy=2))
+    candidates = [(text, hit) for text, hits in magnified.items() for hit in hits
+                  if text.strip() not in ('', 'A') and hit.x >= 200]
+    if len(candidates) != 1:
+        return words
+    text, hit = candidates[0]
+    if text.strip() not in ('?', '？') or hit.confidence < 0.95:
+        return words
+    match = MatchResult(hit.confidence, hit.x // 2, top + hit.y // 2, hit.w // 2, hit.h // 2)
+    if (icon.x + icon.w >= match.x or not GamepadChooseDialogOption._same_row(icon, match)
+            or not has_filled_highlight(image, match.rect, 'yellow')):
+        return words
+    result = MatchResultList()
+    result.append(match)
+    return {**words, text: result}
 
 
 class GamepadLostVoidChooseDialogOption(GamepadChooseDialogOption):
@@ -54,6 +125,18 @@ class GamepadLostVoidChooseDialogOption(GamepadChooseDialogOption):
         """不改通用任务对话的匹配规则，不删除正文中的标点或数字。"""
         return GamepadChooseDialogOption._normalized(text).rstrip('.．。…')
 
+    @staticmethod
+    def find_prompt_icons(ctx: ZContext, image: MatLike, threshold: float) -> MatchResultList:
+        """旧图标未命中时，复用局内 A 图标；两种结果都须通过同行检查。"""
+        matches = GamepadChooseDialogOption.find_prompt_icons(ctx, image, threshold)
+        if matches:
+            return matches
+        return ctx.tm.match_template(image, 'ios_gamepad', 'lost_void_dialog_a', threshold=0.93)
+
+    def _read_option_words(self, rect: Rect, image: MatLike) -> dict[str, MatchResultList]:
+        words = super()._read_option_words(rect, image)
+        return _recover_question_option(self.ctx, image, words)
+
 
 class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
     """原寻路和区域优先级沿用，未建档菜单停止留图。"""
@@ -61,7 +144,7 @@ class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
     realtime_nodes: ClassVar[frozenset[str]] = frozenset({'非战斗画面识别', '战斗中'})
     move_by_det_class: ClassVar[type[LostVoidMoveByDet]] = GamepadLostVoidMoveByDet
 
-    def __init__(self, ctx: ZContext, region_type: LostVoidRegionType | str = '入口') -> None:
+    def __init__(self, ctx: ZContext, region_type: LostVoidRegionType | str | None = '入口') -> None:
         """开发恢复与原应用共用同一个区域枚举入口。"""
         if isinstance(region_type, str):
             region_type = LostVoidRegionType.from_value(region_type)
@@ -81,6 +164,8 @@ class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
         self._boss_result_wait_since: float = 0
         self._interact_sent_at: float = 0
         self._interact_attempts: int = 0
+        self._completed_event_lottery: bool = False
+        self._seek_other_supply_event: bool = False
         self._unknown_interact_rounds: int = 0
         self._dialog_frame_time: float = -1
         self._dialog_sent_at: float = 0
@@ -151,25 +236,11 @@ class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
 
     def _try_challenge_dialog(self) -> OperationRoundResult | None:
         """只有挑战类型、黄色确认和A选择共同成立才启动挑战。"""
-        if getattr(self.ctx,'screen_loader',None) is None:
+        kind, pending = _read_challenge_dialog(self.ctx, self.last_screenshot)
+        if kind is None:
             return None
-        nav=GamepadTransportByCompendium(self.ctx,'作战','周期征讨')
-        nav.last_screenshot=self.last_screenshot
-        title=nav._read_area('迷失之地-大世界','手柄-挑战说明')
-        text=''.join(title[1]).replace(' ','') if title is not None else ''
-        kinds={'无伤':LostVoidRegionType.CHANLLENGE_FLAWLESS,
-               '限时':LostVoidRegionType.CHANLLENGE_TIME_TRAIL,
-               '收割':LostVoidRegionType.CHANLLENGE_ENEMY_TRAIL}
-        matched=[kind for name,kind in kinds.items() if name in text[:16]]
-        if '挑战' not in text or len(matched)!=1:
-            return None
-        confirm=nav._read_area('迷失之地-大世界','手柄-挑战确认')
-        prompt=nav._read_area('迷失之地-大世界','手柄-挑战选择提示')
-        button=nav._text_rect(confirm[1],'确认') if confirm is not None else None
-        if button is None or not has_filled_highlight(confirm[0],button,'yellow') or prompt is None:
-            return self.round_retry('等待挑战确认焦点',wait=1)
-        if not all(nav._text_rect(prompt[1],word) is not None for word in ('A','选择')):
-            return self.round_retry('等待挑战的A选择提示',wait=1)
+        if pending is not None:
+            return self.round_retry(pending, wait=1)
         now = time.monotonic()
         if not self.click_challenge_confirm or (
             now - self._challenge_confirm_sent_at >= 2
@@ -179,7 +250,7 @@ class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
                 self.save_screenshot(prefix='macos_lost_void_challenge_confirm_pending')
                 return self.round_fail('挑战确认三次未响应，已停止')
             self.ctx.controller.btn_tap('south')
-            self.region_type=matched[0]
+            self.region_type = kind
             self.click_challenge_confirm=True
             self._challenge_confirm_attempts += 1
             self._challenge_confirm_sent_at = now
@@ -222,6 +293,12 @@ class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
             return self.enter_battle()
         return super().non_battle_check()
 
+    def _create_interact_move(self) -> GamepadLostVoidMoveByDet:
+        move = cast(GamepadLostVoidMoveByDet, super()._create_interact_move())
+        move.seek_other_interact = self._seek_other_supply_event
+        self._seek_other_supply_event = False
+        return move
+
     def execute(self) -> OperationResult:
         """任意退出都停止原策略并结束本场输入范围。"""
         result: OperationResult | None = None
@@ -230,6 +307,8 @@ class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
         battle.normal_attack_template_variants = (*previous_variants, ('ios_gamepad', 'lost_void_attack_inner'))
         try:
             result = super().execute()
+            if not result.success and result.status == '移动失败':
+                self.save_screenshot(prefix='macos_lost_void_move_failed')
             return result
         finally:
             self._stop_battle()
@@ -301,23 +380,28 @@ class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
         if not panel.size or np.mean(np.max(panel, axis=2) < 80) < 0.65:
             return None
         if choices is not None:
-            rows = [(text, matches.max) for text, matches in choices[1].items()
+            choice_words = _recover_question_option(self.ctx, choices[0], choices[1])
+            rows = [(text, matches.max) for text, matches in choice_words.items()
                     if text.strip() and text.strip() != 'A' and matches.max is not None and matches.max.x >= 100]
             focused = [match for _, match in rows if has_filled_highlight(choices[0], match.rect, 'yellow')]
             if rows and len(focused) == 1:
                 # 鸣徽卡片的黄色数量也可能落入选项带，同行左侧 A 才能证明是对话焦点。
-                prompts = [matches.max for text, matches in choices[1].items()
+                prompts = [matches.max for text, matches in choice_words.items()
                            if text.strip() == 'A' and matches.max is not None]
                 if not prompts:
-                    prompts = list(self.ctx.tm.match_template(
-                        choices[0], 'ios_gamepad', 'dialog_a', threshold=0.8,
+                    prompts = list(GamepadLostVoidChooseDialogOption.find_prompt_icons(
+                        self.ctx, choices[0], 0.8,
                     ))
                 current = focused[0]
                 if not any(prompt.x + prompt.w < current.x and abs(prompt.center.y - current.center.y)
                            <= max(40, prompt.h, current.h) for prompt in prompts):
                     return None
+                # 场景招牌也可能进入选项带，只轮选与当前高亮行左缘对齐的文字。
+                rows = [row for row in rows if abs(row[1].x - current.x) <= 40]
                 rows.sort(key=lambda item: item[1].center.y)
                 target = rows[self.talk_opt_idx % len(rows)][0]
+                if target.strip().upper() in ('X', 'Y', 'B'):
+                    return self.round_retry('等待完整对话选项显示', wait=0.5)
                 result = GamepadLostVoidChooseDialogOption(self.ctx, target, prompt_threshold=0.8).execute()
                 if result.success:
                     self.talk_opt_idx += 1
@@ -436,6 +520,10 @@ class GamepadLostVoidRunLevel(GamepadMenuDelayMixin, LostVoidRunLevel):
             )
 
             result = GamepadLostVoidLottery(self.ctx).execute()
+            if result.success and self.region_type in (None, LostVoidRegionType.ENCOUNTER):
+                if self._completed_event_lottery and result.data == '进入时已用完':
+                    self._seek_other_supply_event = True
+                self._completed_event_lottery = True
             # 与原流程一致：抽奖机也可能被模型识别为商店，完成后本层不再追踪。
             if result.success and '邦布商店' not in self.had_been_list:
                 self.had_been_list.append('邦布商店')

@@ -68,7 +68,7 @@ class LostVoidApp(ZApplication):
             app_id=lost_void_const.APP_ID,
         )
 
-        self.next_region_type = next_region_type  # 下一个区域的类型
+        self.next_region_type: LostVoidRegionType | None = next_region_type
         self.priority_agent_list: list[Agent] = []  # 优先选择的代理人列表
 
         self.use_priority_agent: bool = False  # 本次挑战是否使用了UP代理人
@@ -105,10 +105,14 @@ class LostVoidApp(ZApplication):
             return self.round_success('迷失之地-大世界')
         if sys.platform == 'darwin':
             if getattr(self.ctx, 'macos_resume_lost_void', False):
+                from zzz_od.operation.gamepad.lost_void_run_level import is_lost_void_resume_scene
+
                 if not getattr(self.ctx, 'macos_lost_void_resumed', False):
                     return self.round_fail('未确认续接战线肃清，未开始新挑战')
-                if self.last_screenshot is None or not self.ctx.lost_void.in_normal_world(self.last_screenshot):
+                if self.last_screenshot is None or not is_lost_void_resume_scene(self.ctx, self.last_screenshot):
                     return self.round_retry('等待续接后的局内画面', wait=1)
+                # 续接提示只确认挑战名称，当前房间可能已在中层，不能套用入口专属走位。
+                self.next_region_type = None
                 self.ctx.lost_void.predefined_team_idx = self.ctx.lost_void.challenge_config.predefined_team_idx
                 return self.round_success('迷失之地-大世界')
             return self.round_success('未识别初始画面')
@@ -833,7 +837,8 @@ class LostVoidApp(ZApplication):
     @node_from(from_name='层间移动')
     @operation_node(name='层间移动')
     def run_level(self) -> OperationRoundResult:
-        log.info(f'推测楼层类型 {self.next_region_type.value.value}')
+        region_name = self.next_region_type.value.value if self.next_region_type is not None else '续接后待识别'
+        log.info(f'推测楼层类型 {region_name}')
         if sys.platform == 'darwin':
             from zzz_od.operation.gamepad.lost_void_run_level import (
                 GamepadLostVoidRunLevel,

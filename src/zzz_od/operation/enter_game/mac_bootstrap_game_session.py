@@ -288,7 +288,9 @@ class MacBootstrapGameSession(Operation):
             if weekly._daily_visible():
                 return self.round_success('已确认快捷手册日常，继续周纪领奖')
         if getattr(self.ctx, 'macos_resume_lost_void', False):
-            if '继续战线肃清' in self._sent_actions and self.ctx.lost_void.in_normal_world(self.last_screenshot):
+            from zzz_od.operation.gamepad.lost_void_run_level import is_lost_void_resume_scene
+
+            if '继续战线肃清' in self._sent_actions and is_lost_void_resume_scene(self.ctx, self.last_screenshot):
                 self.ctx.macos_lost_void_resumed = True
                 self.save_screenshot(prefix='macos_lost_void_resumed')
                 return self.round_success('已确认续接战线肃清局内场景')

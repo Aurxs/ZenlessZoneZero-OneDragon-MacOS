@@ -20,6 +20,8 @@ from zzz_od.operation.gamepad.transport_by_compendium import (
 )
 
 if TYPE_CHECKING:
+    from cv2.typing import MatLike
+
     from one_dragon.base.geometry.point import Point
     from one_dragon.base.geometry.rectangle import Rect
     from one_dragon.base.operation.operation_round_result import OperationRoundResult
@@ -97,12 +99,37 @@ class GamepadLostVoidCalibrateTurn(GamepadOperation):
 class GamepadLostVoidMoveByDet(LostVoidMoveByDet):
     """沿用目标、移动与脱困，仅将像素偏差转为有界右摇杆脉冲。"""
 
+    seek_other_interact: bool = False
+
     def handle_init(self) -> None:
         """目标单独计时，避免其他远处图标闪烁使原脱困计数反复清零。"""
         super().handle_init()
         self._static_target: Rect | None = None
         self._static_since: float = 0
         self._last_encounter_check: float = 0
+        self._other_marker_selected = False
+
+    def get_move_target(self, frame_result: DetectFrameResult) -> MoveTargetWrapper | None:
+        if self.seek_other_interact and not self._other_marker_selected:
+            xs = [item.center[0] for item in frame_result.results
+                  if item.detect_class.class_name == LostVoidDetector.CLASS_INTERACT]
+            center = self.ctx.controller.standard_width / 2
+            if len(xs) < 2 or max(xs) - min(xs) < 200:
+                return None
+            self.choose_by_max_x = max(xs) - center >= center - min(xs)
+            self._other_marker_selected = True
+        return super().get_move_target(frame_result)
+
+    def check_interact_stop(self, screen: MatLike, frame_result: DetectFrameResult) -> bool:
+        if not self.seek_other_interact:
+            return super().check_interact_stop(screen, frame_result)
+        target = self.get_move_target(frame_result)
+        if target is None:
+            return False
+        rect = target.entire_rect
+        center = self.ctx.controller.standard_width / 2
+        return (abs(rect.center.x - center) <= 140 and min(rect.width, rect.height) > 70
+                and self.round_by_find_area(screen, '战斗画面', '按键-交互').is_success)
 
     def _battle_encounter(self) -> OperationRoundResult | None:
         """移动前优先复用扣血、红黄光与开战提示，不能让误识别的出口抢占战斗。"""
