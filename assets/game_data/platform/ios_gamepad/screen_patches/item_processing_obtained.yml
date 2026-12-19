@@ -16,3 +16,11 @@ added_areas:
   - 840
   text: 选择
   lcs_percent: 0.9
+- area_name: 手柄-心意卡名称
+  area_type: text
+  pc_rect: [906, 607, 1015, 650]
+  text: 心意卡
+  lcs_percent: 1
+- area_name: 手柄-双按钮奖励确认
+  area_type: none
+  pc_rect: [967, 686, 1265, 775]
