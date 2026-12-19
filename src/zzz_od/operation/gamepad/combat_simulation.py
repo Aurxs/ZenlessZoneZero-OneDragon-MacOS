@@ -13,6 +13,7 @@ from zzz_od.application.charge_plan.charge_plan_config import CardNumEnum
 from zzz_od.operation.gamepad.configure_cards import (
     GamepadConfigureCards,
 )
+from zzz_od.operation.gamepad.focus import has_filled_highlight
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
 from zzz_od.operation.gamepad.simulation_preset import (
     SIMULATION_TYPES,
@@ -63,6 +64,7 @@ class GamepadCombatSimulation(GamepadOperation):
         self._recorded: bool = False
         self._gate_active: bool = False
         self._finish_sent: bool = False
+        self._post_battle_reward_confirmed: bool = False
         self._preset_back_sent: bool = False
         self._category_back_sent: bool = False
         self._battle_result: str | None = None
@@ -78,6 +80,7 @@ class GamepadCombatSimulation(GamepadOperation):
         self._recorded = False
         self._gate_active = False
         self._finish_sent = False
+        self._post_battle_reward_confirmed = False
         self._preset_back_sent = False
         self._category_back_sent = False
         self._battle_result = None
@@ -382,9 +385,35 @@ class GamepadCombatSimulation(GamepadOperation):
     @operation_node(name='确认结算返回', node_max_retry_times=10, timeout_seconds=15)
     def wait_for_return(self) -> OperationRoundResult:
         """完成后先确认回到预设，过渡帧不再发 B。"""
+        if (self._finish_sent and not self._post_battle_reward_confirmed
+                and self._post_battle_heart_card_visible()):
+            self.ctx.controller.btn_tap('south')
+            self._post_battle_reward_confirmed = True
+            return self.round_retry('已确认心意卡，等待结算返回预设页', wait=1)
         if self._found('手柄-挑战等级') and self._found('手柄-下一步'):
             return self.round_success()
         return self.round_retry('等待结算返回预设页', wait=1)
+
+    def _post_battle_heart_card_visible(self) -> bool:
+        """只接受本场结算后已到账的心意卡，确认按钮未选中时不输入。"""
+        frame = self.last_screenshot
+        if frame is None:
+            return False
+        screen = '道具处理-获得'
+        for name in ('标题-获得', '手柄-心意卡名称', '手柄-奖励选择提示'):
+            if not self.round_by_find_area(frame, screen, name).is_success:
+                return False
+        area = self.ctx.screen_loader.get_area(screen, '手柄-双按钮奖励确认')
+        if area is None:
+            return False
+        rect = area.rect
+        image = frame[rect.y1:rect.y2, rect.x1:rect.x2]
+        if not image.size:
+            return False
+        for text, matches in self.ctx.ocr.crop_and_run_ocr(frame, rect).items():
+            if text.replace(' ', '') == '确认' and matches.max is not None:
+                return has_filled_highlight(image, matches.max.rect, 'yellow')
+        return False
 
     @node_from(from_name='确认结算返回')
     @operation_node(name='手柄返回大世界', node_max_retry_times=15, timeout_seconds=20)
