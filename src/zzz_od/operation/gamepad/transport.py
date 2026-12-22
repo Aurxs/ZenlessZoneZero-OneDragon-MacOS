@@ -127,6 +127,7 @@ class GamepadTransport(GamepadOperation):
         self._entry_retry_at: float | None = None
         self._awaiting_entry_refocus: bool = False
         self._point_backtrack_seen: set[str] = set()
+        self._region_backtrack_seen: set[tuple[int, int, int, int]] = set()
         self._returned_to_regions: bool = False
         self._requested_teleport: bool = False
         self._confirmed_teleport: bool = False
@@ -139,6 +140,7 @@ class GamepadTransport(GamepadOperation):
         self._entry_retry_at = None
         self._awaiting_entry_refocus = False
         self._point_backtrack_seen.clear()
+        self._region_backtrack_seen.clear()
         self._returned_to_regions = False
         self._requested_teleport = False
         self._confirmed_teleport = False
@@ -228,7 +230,7 @@ class GamepadTransport(GamepadOperation):
     @node_from(from_name='打开手柄地图')
     @operation_node(name='选择手柄地图区域', node_max_retry_times=12, timeout_seconds=18)
     def choose_area(self) -> OperationRoundResult:
-        """读取当前页目标名称与真实焦点，目标不可见时不翻页。"""
+        """读取当前页目标名称与真实焦点，仅沿已确认的旧城区地图页向前查找。"""
         if self._teleport_dialog():
             return self.round_fail('区域选择期间出现未请求的传送弹窗')
         focused = self._focus(False)
@@ -237,6 +239,21 @@ class GamepadTransport(GamepadOperation):
         frame, results = focused
         targets = self._text_rects(results, self.area_name)
         if not targets:
+            # 地图会记住后续城区页。实测该页可见六分街、芭莱大厦前和野火镇；
+            # 区域表中澄辉坪、录像店在它们之前。只移动已确认的大区域焦点，不按 A。
+            if self.area_name in ('澄辉坪', '录像店') and all(
+                self._text_rects(results, name) for name in ('六分街', '芭莱大厦前', '野火镇')
+            ):
+                if self._focus(True) is not None:
+                    if not self._returned_to_regions:
+                        self.ctx.controller.btn_tap('east')
+                        self._returned_to_regions = True
+                    return self.round_retry('等待返回区域焦点', wait=0.8)
+                signature = (frame.x1, frame.y1, frame.x2, frame.y2)
+                if signature not in self._region_backtrack_seen:
+                    self.ctx.controller.btn_tap('dpad_left')
+                    self._region_backtrack_seen.add(signature)
+                return self.round_retry('等待前段城区地图区域焦点', wait=0.8)
             return self.round_fail(f'当前地图页看不到区域 {self.area_name}，未执行翻页')
         target_focused = any(self._contains(frame, target) for target in targets)
         point_focused = self._focus(True) is not None
