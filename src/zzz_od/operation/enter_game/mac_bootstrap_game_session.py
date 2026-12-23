@@ -440,6 +440,13 @@ class MacBootstrapGameSession(Operation):
                 and self._has_text('登录后-活动按键', 'B')
                 and self._has_text('登录后-活动按键', '返回')):
             return self._send_action('关闭主线提前解锁提示', gamepad_key='east')
+        # 星途赴约独立签到弹页只返回，不代领未交办的活动奖励。
+        if (self._has_text('登录后-活动说明', '星途赴约')
+                and self._has_text('登录后-活动说明', '剩余')
+                and self._has_text('登录后-活动卡片', '未解锁')
+                and self._has_text('登录后-活动按键', 'B')
+                and self._has_text('登录后-活动按键', '返回')):
+            return self._send_action('关闭星途赴约签到活动', gamepad_key='east')
         # 特定版本登录页只返回，不领取或进入网页活动。
         if (self._has_text('登录后-活动说明', '战于黎明之前')
                 and self._has_text('登录后-活动说明', '累计签到7日')
