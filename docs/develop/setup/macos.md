@@ -41,6 +41,8 @@ PYTHONPATH=src uv run --no-sync python -m zzz_od.macos.main
 
 ### 更新已有安装
 
+以下步骤用于获取个人 fork 已验证的 main。维护者要合入 OneDragon 原仓的提交，请改读[双仓上游同步流程](../zzz/macos_upstream_sync.md)。
+
 本 Mac 版从 `https://github.com/Aurxs/ZenlessZoneZero-OneDragon-MacOS.git` 的 `main` 分支获取已发布到该分支的代码。仓库已改名，已有本地安装目录无需改名，旧 `origin` 地址按下方异常处理更新即可。**旧版本 GUI 的代码源曾指向上游，首次获取代码源修复请使用下面的终端步骤。**
 
 1. 退出一条龙 GUI、CLI 和联调进程，在原项目目录打开终端，检查来源、分支和本地改动：
