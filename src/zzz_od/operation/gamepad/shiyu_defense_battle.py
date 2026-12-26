@@ -140,7 +140,7 @@ class GamepadShiyuBattle(GamepadOperation):
             if area is None:
                 return False
             image = cv2_utils.crop_image_only(screen, area.rect)
-            matched, _ = matcher._match_agent_in(image, idx == 0, candidates, area.rect)
+            matched, _ = matcher._match_agent_in(image, idx == 0, candidates, area.rect, slot_index=idx)
             if matched is None:
                 return False
             actual.add(matched.agent_id)
