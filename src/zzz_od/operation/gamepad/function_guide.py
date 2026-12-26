@@ -16,6 +16,7 @@ from zzz_od.operation.gamepad.transport import find_yellow_focus_frames
 if TYPE_CHECKING:
     from cv2.typing import MatLike
 
+    from one_dragon.base.matcher.match_result import MatchResultList
     from one_dragon.base.operation.operation_round_result import OperationRoundResult
     from zzz_od.context.zzz_context import ZContext
 
@@ -71,9 +72,9 @@ class GamepadOpenFunction(_GamepadRewardOperation):
         self._focus_unknown_count = 0
         self._themed_last_move = None
 
-    def _themed_card(self, screenshot: MatLike | None, name: str) -> tuple[MatLike, Rect] | None:
+    def _themed_grid(self, screenshot: MatLike | None) -> tuple[MatLike, dict[str, MatchResultList]] | None:
         """用同一画面的手柄提示、分组和卡片文字确认粉色导览。"""
-        if name not in ('情报板', '仓库') or screenshot is None:
+        if screenshot is None:
             return None
         cards = Rect(1225, 350, 1800, 945)
         footer_left = Rect(52, 979, 585, 1057)
@@ -88,10 +89,36 @@ class GamepadOpenFunction(_GamepadRewardOperation):
             right_hints = self.ctx.ocr.crop_and_run_ocr(screenshot, footer_right)
             if not {'选择', '返回'}.issubset(right_hints):
                 return None
+        return screenshot[cards.y1:cards.y2, cards.x1:cards.x2], words
+
+    def _themed_card(self, screenshot: MatLike | None, name: str) -> tuple[MatLike, Rect] | None:
+        if name not in ('情报板', '仓库'):
+            return None
+        grid = self._themed_grid(screenshot)
+        if grid is None:
+            return None
+        image, words = grid
         target = words[name]
         if len(target) != 1 or target.max is None:
             return None
-        return screenshot[cards.y1:cards.y2, cards.x1:cards.x2], target.max.rect
+        return image, target.max.rect
+
+    def _find_themed_team(self, image: MatLike, words: dict[str, MatchResultList]) -> OperationRoundResult:
+        """粉色导览下方的编队入口须按实际文字和焦点定位。"""
+        target = words.get(self.target)
+        if target is not None:
+            if len(target) != 1 or target.max is None:
+                return self.round_retry('等待唯一编队入口', wait=0.7)
+            return self._select_themed_card(image, target.max.rect)
+        frames = themed_intel_focus(image)
+        if len(frames) == 1 and 'GENERAL' in words and self.scroll_to_missing and self._scan_count < 4:
+            focus = frames[0]
+            last = self._themed_last_move
+            if last is None or abs(last[0] - focus.center.x) > 20 or abs(last[1] - focus.center.y) > 20:
+                self.ctx.controller.btn_tap('dpad_down')
+                self._themed_last_move = (focus.center.x, focus.center.y, 'dpad_down')
+                self._scan_count += 1
+        return self.round_retry('等待粉色导览显示编队入口', wait=0.8)
 
     def is_guide_visible(self, screenshot: MatLike | None) -> bool:
         """从当前帧识别普通或主题导览，供仓库等功能返回时核对。"""
@@ -127,6 +154,12 @@ class GamepadOpenFunction(_GamepadRewardOperation):
     def select_function(self) -> OperationRoundResult:
         """LT 与菜单键同时保持打开导览，每次移焦后重新读图。"""
         visible = self.round_by_find_area(self.last_screenshot, '功能导览', '标题').is_success
+        if not visible and self.target == '预备编队':
+            grid = self._themed_grid(self.last_screenshot)
+            if grid is not None:
+                if self._entered:
+                    return self.round_retry('等待进入编队管理', wait=0.7)
+                return self._find_themed_team(*grid)
         themed_card = None if visible else self._themed_card(self.last_screenshot, self.target)
         if self._entered:
             if not visible and themed_card is None:

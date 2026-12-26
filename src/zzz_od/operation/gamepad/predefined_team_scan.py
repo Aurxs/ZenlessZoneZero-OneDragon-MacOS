@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from one_dragon.base.geometry.rectangle import Rect
 from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
+from zzz_od.operation.gamepad.function_guide import GamepadOpenFunction
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
 from zzz_od.operation.gamepad.predefined_team import GamepadFocusPredefinedTeam
 from zzz_od.operation.gamepad.transport import find_yellow_focus_frames
@@ -16,8 +18,28 @@ from zzz_od.operation.predefined_team_recognizer import (
 )
 
 if TYPE_CHECKING:
+    from cv2.typing import MatLike
+
     from one_dragon.base.operation.operation_round_result import OperationRoundResult
     from zzz_od.context.zzz_context import ZContext
+
+
+def is_team_management(ctx: ZContext, image: MatLike) -> bool:
+    """热启动只接受有编辑提示、完整六卡和单一焦点的手柄管理页。"""
+    frames = find_yellow_focus_frames(image, 750, 850, 240, 300)
+    if len(frames) != 1:
+        return False
+    footer = ctx.ocr.crop_and_run_ocr(image, Rect(1410, 980, 1910, 1060))
+    if not {'编辑', '选择', 'B', '返回'}.issubset(footer):
+        return False
+    words = ctx.ocr.run_ocr(image)
+    if 'BANGBOO' not in words or any('预备出战' in word or 'SELECT' in word for word in words):
+        return False
+    slots = [ctx.screen_loader.get_area('编队选择', f'编队槽位{i}') for i in range(6)]
+    if not all(slot and find_team_name(words, slot.rect) for slot in slots):
+        return False
+    focus = frames[0].center
+    return any(slot.rect.x1 < focus.x < slot.rect.x2 and slot.rect.y1 < focus.y < slot.rect.y2 for slot in slots)
 
 
 class GamepadScanPredefinedTeams(GamepadOperation):
@@ -112,7 +134,8 @@ class GamepadClosePredefinedTeams(GamepadOperation):
 
     def __init__(self, ctx: ZContext) -> None:
         super().__init__(ctx, op_name='手柄退出编队管理', timeout_seconds=25)
-        self._back_count: int = 0
+        self._left_management: bool = False
+        self._left_guide: bool = False
         self._last_frame: float = -1
 
     @operation_node(name='退出管理返回大世界', is_start_node=True, node_max_retry_times=10)
@@ -121,15 +144,19 @@ class GamepadClosePredefinedTeams(GamepadOperation):
             return self.round_retry('等待返回新帧', wait=0.8)
         if self.round_by_find_area(self.last_screenshot, '大世界-普通', '快捷手册').is_success:
             return self.round_success('编队扫描已返回大世界')
-        words = self.ctx.ocr.run_ocr(self.last_screenshot)
-        management = not any('预备出战' in word for word in words) and all(any(name in word for word in words) for name in ('BANGBOO', '选择', '返回'))
-        guide = self.round_by_find_area(self.last_screenshot, '功能导览', '标题').is_success
-        if (management or guide) and self._back_count < 3:
+        management = not self._left_management and not self._left_guide and is_team_management(
+            self.ctx, self.last_screenshot,
+        )
+        guide = not management and not self._left_guide and GamepadOpenFunction(
+            self.ctx, '预备编队',
+        ).is_guide_visible(self.last_screenshot)
+        if management or guide:
             self.ctx.controller.btn_tap('east')
             self._last_frame = self.last_screenshot_time
-            self._back_count += 1
+            self._left_management |= management
+            self._left_guide |= guide
             return self.round_retry('等待退出编队管理', wait=1)
-        if self._back_count and self.node_retry_times < 6:
+        if (self._left_management or self._left_guide) and self.node_retry_times < 6:
             return self.round_retry('等待返回大世界加载结束', wait=1)
         self.save_screenshot(prefix='macos_team_return_pending')
         return self.round_fail('未识别编队返回页面')

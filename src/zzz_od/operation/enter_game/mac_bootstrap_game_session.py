@@ -307,6 +307,13 @@ class MacBootstrapGameSession(Operation):
             if self._has_text('大世界-手柄提示', 'LT') or self._area_found('大世界-手柄LT图标'):
                 return self.round_success('已截图确认手柄大世界')
 
+        if '退出编队管理' in self._sent_actions:
+            from zzz_od.operation.gamepad.function_guide import GamepadOpenFunction
+
+            if GamepadOpenFunction(self.ctx, '预备编队').is_guide_visible(self.last_screenshot):
+                return self._send_action('退出编队功能导览', gamepad_key='east')
+            return self._wait_after_action('退出编队管理')
+
         if self._area_found('大世界-触屏操作') and self._area_found('大世界-菜单'):
             return self._send_action('打开触屏菜单', area_name='大世界-菜单')
 
@@ -404,6 +411,10 @@ class MacBootstrapGameSession(Operation):
                 return self._send_action('返回大世界', gamepad_key='east')
             return self._send_action('打开触屏设置', area_name='菜单-设置')
 
+        from zzz_od.operation.gamepad.predefined_team_scan import is_team_management
+
+        if not self._cold_start and is_team_management(self.ctx, self.last_screenshot):
+            return self._send_action('退出编队管理', gamepad_key='east')
         return self._wait_for_known_screen()
 
     def _prepare_interrupted_challenge(self) -> OperationRoundResult | None:
