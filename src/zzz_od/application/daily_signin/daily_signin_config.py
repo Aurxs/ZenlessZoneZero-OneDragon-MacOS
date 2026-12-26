@@ -10,7 +10,7 @@ class DailySignInConfig(ApplicationConfig):
 
     @property
     def selected_sign(self) -> str:
-        """未设置时，Mac 使用阿朔占卜。"""
+        """每日抽签方式。未设置时 Mac 使用阿朔占卜，其他平台使用吼吼饼铺。"""
         default = 'trigrams_collection' if sys.platform == 'darwin' else 'hou_hou_bakery'
         return self.get('selected_sign', default)
 
