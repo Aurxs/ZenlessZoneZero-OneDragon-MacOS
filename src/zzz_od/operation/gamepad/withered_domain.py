@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, ClassVar
 
 from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
-from zzz_od.operation.gamepad.focus import find_yellow_frames, text_inside_frame
+from zzz_od.operation.gamepad.focus import (
+    find_yellow_frames,
+    has_filled_highlight,
+    text_inside_frame,
+)
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
 from zzz_od.operation.gamepad.hollow_eval_battle import completed_mission
 from zzz_od.operation.gamepad.hollow_eval_board import (
@@ -228,7 +232,9 @@ class GamepadWitheredStep(GamepadHollowEvalStep):
         anchors = {name for (x, y), name in cells.items() if (x not in (0, 1) or y not in (0, 1))
                    and self.before.get((x + dx, y + dy)) == name}
         return (len(anchors) >= 3 and after is not None and after[1] > self._before_reward[1]
-                and (after[0] >= self._before_reward[0] or (self._before_reward[0] == 90 and after[0] == 0))
+                # 战斗事件可能降低压力。此时还须确认本步真实接战并返回。
+                and (self.battle_returned or after[0] >= self._before_reward[0]
+                     or (self._before_reward[0] == 90 and after[0] == 0))
                 and board_moved_one_tile(self.before, cells, (dx, dy)))
 
     def _merit_stop(self, board: HollowZeroMap) -> OperationRoundResult | None:
@@ -312,6 +318,7 @@ class GamepadWitheredFinish(GamepadOperation):
         self.back_op: GamepadWitheredBack = GamepadWitheredBack(ctx, mission)
         self._proof: str | None = None
         self._reward: bool | None = None
+        self._limit_confirmed: bool = False
         self._sent_at: float = -1
         self._retried: bool = False
 
@@ -323,12 +330,22 @@ class GamepadWitheredFinish(GamepadOperation):
         if not current:
             if self._proof:
                 return self.round_success()
+            if not self._limit_confirmed:
+                # 与暂离共用居中弹窗。该区域只包含上限说明的中段和完整确认按钮。
+                modal = nav._read_area('零号空洞-事件', '手柄-速刷退出弹窗')
+                if modal and any('奖励次数已到达上限，将无法继续获取常规奖励' in word for word in modal[1]):
+                    button = modal[1].get('确认')
+                    if button and button.max and has_filled_highlight(modal[0], button.max.rect, 'yellow'):
+                        self.ctx.controller.btn_tap('south')
+                        self._limit_confirmed = True
+                        return self.round_retry('已确认周期奖励上限，等待通关画面', wait=1)
             return self.round_retry('等待普通通关回执', wait=1)
         if current != self.mission:
             return self.round_fail('结算副本与原计划不同')
         rewards = nav._read_area('零号空洞-入口', '手柄-速刷结算奖励')
-        if not rewards or not any(name.isdigit() for name in rewards[1]):
-            return self.round_retry('等待奖励格数字', wait=1)
+        if not rewards or not (any(name.isdigit() for name in rewards[1])
+                               or len(rewards[1].get('EMPTY', ())) == 8):
+            return self.round_retry('等待奖励格数字或八个空位', wait=1)
         reward = self.round_by_find_area(self.last_screenshot, '零号空洞-战斗', '通关-丁尼奖励').is_success
         if self._proof and self._reward != reward:
             return self.round_retry('等待同一结算画面关闭', wait=1)

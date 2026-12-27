@@ -76,6 +76,10 @@ class GamepadLostVoidBattleResult(GamepadOperation):
         title = self.round_by_find_area(
             self.last_screenshot, '迷失之地-挑战结果', '标题-挑战结果'
         ).is_success
+        compact = not title and self.mid_result_only and self.round_by_find_area(
+            self.last_screenshot, '零号空洞-战斗', '手柄-紧凑结果标题',
+        ).is_success
+        title = title or compact
         if self._sent:
             if not title:
                 self.save_screenshot(prefix='macos_lost_void_result_confirmed')
@@ -90,8 +94,9 @@ class GamepadLostVoidBattleResult(GamepadOperation):
             return self.round_retry('等待挑战结果标题', wait=1)
         nav = self.navigation
         nav.last_screenshot = self.last_screenshot
-        objective = nav._read_area('迷失之地-挑战结果', '手柄-完成关卡')
-        actions = nav._read_area('迷失之地-挑战结果', '手柄-结果底栏')
+        screen, prefix = ('零号空洞-战斗', '手柄-紧凑') if compact else ('迷失之地-挑战结果', '手柄-')
+        objective = nav._read_area(screen, f'{prefix}完成关卡')
+        actions = nav._read_area(screen, f'{prefix}结果底栏')
         completed = (
             nav._text_rect(objective[1], '完成关卡') if objective is not None else None
         )

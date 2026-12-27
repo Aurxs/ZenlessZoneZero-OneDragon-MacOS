@@ -1,0 +1,25 @@
+screen_id: hollow_zero_battle
+added_areas:
+- area_name: 手柄-紧凑结果标题
+  area_type: text
+  pc_rect:
+  - 630
+  - 240
+  - 1290
+  - 425
+  text: 挑战结果
+  lcs_percent: 0.8
+- area_name: 手柄-紧凑完成关卡
+  area_type: none
+  pc_rect:
+  - 844
+  - 612
+  - 1402
+  - 669
+- area_name: 手柄-紧凑结果底栏
+  area_type: none
+  pc_rect:
+  - 782
+  - 793
+  - 1168
+  - 884

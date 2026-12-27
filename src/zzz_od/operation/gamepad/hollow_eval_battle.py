@@ -22,19 +22,34 @@ if TYPE_CHECKING:
     from zzz_od.context.zzz_context import ZContext
 
 
+class _GamepadHollowBattle(HollowBattle):
+    """保留原接敌与脱困流程，按 iOS 距离标记的偏移调整右摇杆。"""
+
+    def _turn_to_marker(self, x: int) -> None:
+        offset = x - self.ctx.project_config.screen_standard_width // 2
+        config = self.ctx.macos_config
+        speed = config.turn_distance_per_second
+        if speed <= 0:
+            raise ValueError('请先完成 Mac 镜头校准')
+        duration = min(0.18, max(0.1, abs(offset) * 0.65 / speed))
+        amplitude = config.turn_stick_amplitude
+        self.ctx.controller.move_camera(amplitude if offset > 0 else -amplitude, 0, press_time=duration)
+
+
 class GamepadHollowEvalBattle(GamepadOperation):
     """从已确认的实战 HUD 跑原自动战斗，结算交回局内流程。"""
 
     realtime_nodes: ClassVar[frozenset[str]] = frozenset({'执行零号空洞原战斗'})
     HALT_RESULT: ClassVar[tuple[tuple[str, str], ...]] = (
         ('零号空洞-战斗', '挑战结果'),
+        ('零号空洞-战斗', '手柄-紧凑结果标题'),
         ('零号空洞-战斗', '结算周期上限-确认'),
         ('战斗画面', '手柄-挑战结果'),
     )
 
     def __init__(self, ctx: ZContext) -> None:
         super().__init__(ctx, op_name='手柄零号空洞战斗', timeout_seconds=630)
-        self.original: HollowBattle = HollowBattle(ctx)
+        self.original: HollowBattle = _GamepadHollowBattle(ctx)
         self.navigation: GamepadTransportByCompendium = GamepadTransportByCompendium(ctx, '作战', '周期征讨')
         self._scope: bool = False
         self._active: bool = False
