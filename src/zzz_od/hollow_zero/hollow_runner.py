@@ -1,5 +1,5 @@
 import time
-from typing import ClassVar, List, Optional, Type
+from typing import ClassVar
 
 from cv2.typing import MatLike
 
@@ -67,7 +67,7 @@ class HollowRunner(ZOperation):
             app_id=self.ctx.withered_domain.app_id,
         )
 
-        self._special_event_handlers: dict[str, Type] = {
+        self._special_event_handlers: dict[str, type] = {
             HollowZeroSpecialEvent.CALL_FOR_SUPPORT.value.event_name: CallForSupport,
 
             HollowZeroSpecialEvent.RESONIUM_STORE_0.value.event_name: BambooMerchant,
@@ -102,14 +102,14 @@ class HollowRunner(ZOperation):
         }
 
         # 部分格子有一个选项作为入口
-        self._entry_event_handlers: dict[str, Type] = {
+        self._entry_event_handlers: dict[str, type] = {
             '邦布商人': BambooMerchant,
             '守门人': CriticalStage,
             '门扉禁闭-善战': DoorBattle,
             '门扉禁闭-侵蚀': DoorBattle,
             '不宜久留': LeaveRandomZone
         }
-        self._entry_events: dict[str, List[str]] = {
+        self._entry_events: dict[str, list[str]] = {
             '邦布商人': ['进入商店'],
         }
 
@@ -186,7 +186,7 @@ class HollowRunner(ZOperation):
         else:
             return self.round_retry('当前事件未有对应指令', wait=1)
 
-    def try_move_by_map(self, screen: MatLike, screen_time: float, current_map: HollowZeroMap) -> Optional[OperationRoundResult]:
+    def try_move_by_map(self, screen: MatLike, screen_time: float, current_map: HollowZeroMap) -> OperationRoundResult | None:
         """
         识别到地图后 尝试自动寻路并移动
         :param screen: 游戏画面
@@ -233,7 +233,7 @@ class HollowRunner(ZOperation):
         time.sleep(move_time)
 
         # 如果是特殊需要选项的格子 则使用对应的事件指令处理 可以同时用来等待移动的时间
-        op: Optional[ZOperation] = None
+        op: ZOperation | None = None
         entry_name = next_to_move.entry.entry_name
         if entry_name in self._entry_event_handlers and not self.ctx.withered_domain.had_been_entry(entry_name):
             op = self._entry_event_handlers[entry_name](self.ctx)
@@ -306,7 +306,9 @@ class HollowRunner(ZOperation):
             if result.is_success:
                 self.ctx.withered_domain.speed_up_clicked = True
 
-    def _check_extra_task_finished(self, screen: MatLike, current_map: HollowZeroMap) -> bool:
+    def _check_extra_task_finished(
+        self, screen: MatLike, current_map: HollowZeroMap, *, record_empty: bool = True,
+    ) -> bool:
         """
         判断额外业绩是否刷完了
         :param screen:
@@ -328,7 +330,7 @@ class HollowRunner(ZOperation):
 
         # 判断是否到达层数退出
         extra_exit_by_level: bool = False
-        if current_map.contains_entry('业绩考察点空'):
+        if record_empty and current_map.contains_entry('业绩考察点空'):
             self.run_record.no_eval_point = True
         if self.config.extra_exit == HollowZeroExtraExitEnum.LEVEL_2_EVA.value.value:
             if level_info.level > 2 or (level_info.level == 2 and level_info.phase > 1):  # 已经过了指定的楼层

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, ClassVar
 
 from one_dragon.base.operation.operation_edge import node_from
@@ -12,6 +13,7 @@ from zzz_od.operation.gamepad.hollow_eval_battle import completed_mission
 from zzz_od.operation.gamepad.hollow_eval_board import (
     GamepadHollowEvalExplore,
     GamepadHollowEvalStep,
+    board_moved_one_tile,
 )
 from zzz_od.operation.gamepad.hollow_eval_exit import GamepadHollowEvalFinish
 from zzz_od.operation.gamepad.hollow_eval_speed import GamepadHollowEvalPrepare
@@ -31,8 +33,15 @@ class GamepadWitheredSelect(GamepadHollowEvalPrepare):
     }
 
     def _zone_screen(self) -> bool:
-        return (self._has_labels('手柄-枯萎区域列表', '旧都列车', '施工废墟', '巨厦遗骸')
-                and self._has_labels('手柄-枯萎区域底栏', '奖励进度', '探索收集'))
+        area = self.navigation._read_area(self.SCREEN, '手柄-枯萎区域列表')
+        if not area or not self._has_labels('手柄-枯萎区域底栏', '奖励进度', '探索收集'):
+            return False
+        words = area[1]
+        if {'旧都列车', '施工废墟', '巨厦遗骸'} <= words.keys():
+            return True
+        # 暂离后其他区域只显示锁。必须同时认出目标名称与该区域的唯一焦点。
+        return (self.zone in words and '枯败花圃' in words and self._focused_zone() == self.zone
+                and len(words.get('LOCKED', ())) >= 2 and len(words.get('未解锁', ())) >= 2)
 
     def __init__(self, ctx: ZContext, mission: str) -> None:
         super().__init__(ctx)
@@ -179,12 +188,59 @@ class GamepadWitheredStep(GamepadHollowEvalStep):
         super().__init__(ctx, reuse_run=True)
         self.use_challenge_route = True
         self.runner: HollowRunner | None = runner
+        self.empty_point_proof: str | None = None
+        self._sampled_floor: int | None = None
+
+    def handle_init(self) -> None:
+        super().handle_init()
+        self.empty_point_proof = None
+        self._sampled_floor = None
+
+    def _board_settled(self, board: HollowZeroMap) -> bool:
+        """每层首次进入及暂离续接都要等待展开，不依赖正好拍到纯白格。"""
+        if self.floor != self._sampled_floor:
+            self._sampled_floor = self.floor
+            self._expanding_since = time.monotonic()
+            self._layout_to_settle = None
+        return super()._board_settled(board)
+
+    def _narrow_reward_receipt(self, cells: dict[tuple[int, int], str]) -> bool:
+        """旧都列车大电视拆成四格后，按落点与其余地标核对位移。"""
+        if super()._narrow_reward_receipt(cells):
+            return True
+        if (self.before_board is None or self.before_board.current_idx is None or self.moved_node is None
+                or self.direction is None or self._before_floor != self.floor or self.floor is None
+                or self._before_reward is None):
+            return False
+        current = self.before_board.nodes[self.before_board.current_idx].pos
+        target = self.moved_node.pos
+        if (not 1.6 * current.width <= target.width <= 2.4 * current.width
+                or not 1.6 * current.height <= target.height <= 2.4 * current.height
+                or any(cells.get(pos) in (None, '未知') for pos in ((1, 0), (0, 1), (1, 1)))):
+            return False
+        # 战后停在大电视左上格。用目标实际位置换算相对位移，不发送斜向或跨格输入。
+        dx = round((target.x1 + target.width / 4 - current.center.x) / current.width)
+        dy = round((target.y1 + target.height / 4 - current.center.y) / current.height)
+        if self.direction not in ((dx, dy), (dx + 1, dy), (dx, dy + 1), (dx + 1, dy + 1)):
+            return False
+        after = self._reward_hud()
+        # 三个新格的奖励会随机轮换，只用大电视外侧的稳定地标核实落点。
+        anchors = {name for (x, y), name in cells.items() if (x not in (0, 1) or y not in (0, 1))
+                   and self.before.get((x + dx, y + dy)) == name}
+        return (len(anchors) >= 3 and after is not None and after[1] > self._before_reward[1]
+                and (after[0] >= self._before_reward[0] or (self._before_reward[0] == 90 and after[0] == 0))
+                and board_moved_one_tile(self.before, cells, (dx, dy)))
 
     def _merit_stop(self, board: HollowZeroMap) -> OperationRoundResult | None:
         runner = self.runner
         if runner is None or self.floor not in (2, 3) or not runner.run_record.is_finished_by_weekly_times():
             return None
-        if not runner._check_extra_task_finished(self.last_screenshot, board):
+        # 上游默认立即写记录。手柄路径只保存本局证据，待正式结算返回后再提交。
+        if (not self.empty_point_proof and self.merit_award_floor is None and self._confirmed_merit_floor is None
+                and not board.contains_entry('业绩考察点')
+                and any(n.entry.entry_name == '业绩考察点空' and n.confidence >= .9 for n in board.nodes)):
+            self.empty_point_proof = self.save_screenshot(prefix='macos_withered_empty_point')
+        if not runner._check_extra_task_finished(self.last_screenshot, board, record_empty=False):
             return None
         path = self.save_screenshot(prefix='macos_withered_extra_exit')
         if not path:

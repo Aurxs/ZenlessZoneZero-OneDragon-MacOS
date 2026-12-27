@@ -74,7 +74,10 @@ class WitheredDomainApp(ZApplication):
         """
         return HollowRunner(self.ctx)
 
-    def handle_init(self):
+    def handle_init(self) -> None:
+        if sys.platform == 'darwin' and not self.SPEED_RUN:
+            # 只在本次应用启动时跨日或跨周重置，连续多局间保留次数。
+            self.run_record.check_and_update_status()
         self.ctx.withered_domain.init_before_run(
             app_id=self.app_id,
             challenge_config=self._get_challenge_config(),
@@ -133,6 +136,8 @@ class WitheredDomainApp(ZApplication):
             record.add_times()
         else:
             return self.round_fail('枯萎之都通关及返回街区尚未核实')
+        if isinstance(explore.step.empty_point_proof, str) and explore.step.empty_point_proof:
+            record.no_eval_point = True
         record.add_daily_times()
         if record.is_finished_by_day() or record.is_finished_by_week():
             return self.round_success(self.STATUS_TIMES_FINISHED, data=receipt.data)
