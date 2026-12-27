@@ -35,6 +35,7 @@ from zzz_od.operation.gamepad.deep_hunt import (
 from zzz_od.operation.gamepad.double_reward import (
     GamepadCheckDoubleReward,
     make_double_reward_plan,
+    make_patrol_reward_plan,
 )
 from zzz_od.operation.gamepad.ether_battery import GamepadSynthesizeEtherBattery
 from zzz_od.operation.gamepad.expert_challenge import (
@@ -83,6 +84,9 @@ def validate_macos_charge_plan(config: ChargePlanConfig) -> str | None:
     if config.double_reward:
         try:
             plans.append(make_double_reward_plan(config.combat_simulation_double_reward_config, 1, 20))
+            patrol = config.area_patrol_double_reward_config
+            if patrol.category_name == '区域巡防':
+                plans.append(make_patrol_reward_plan(patrol, 1, 60))
         except ValueError as error:
             return str(error)
     supported: dict[str, tuple[str | int, ...]] = {
@@ -260,6 +264,16 @@ class GamepadChargePlan(GamepadOperation):
             self.config.combat_simulation_double_reward_config,
             result.data['remaining'], result.data['current_charge'],
         )
+        if self._temporary_plan is None:
+            patrol = self.config.area_patrol_double_reward_config
+            if patrol.category_name == '区域巡防':
+                result = GamepadCheckDoubleReward(self.ctx, '区域巡防').execute()
+                if not result.success:
+                    return self.round_by_op_result(result)
+                if result.data['remaining'] > 0:
+                    self._temporary_plan = make_patrol_reward_plan(
+                        patrol, result.data['remaining'], result.data['current_charge'],
+                    )
         self._double_checked = True
         return self.round_success('双倍活动已检查')
 
