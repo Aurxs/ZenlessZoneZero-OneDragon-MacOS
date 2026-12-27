@@ -116,6 +116,8 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
         self._settlement: str | None = None
         self._settlement_merit: int | None = None
         self._settlement_cap: str | None = None
+        self._reward_wait_since: float | None = None
+        self._empty_settlement_at: float | None = None
         self._entrance: GamepadHollowEvalPrepare = GamepadHollowEvalPrepare(ctx)
         self._returned_pages: set[str] = set()
 
@@ -126,6 +128,8 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
         self._settlement = None
         self._settlement_merit = None
         self._settlement_cap = None
+        self._reward_wait_since = None
+        self._empty_settlement_at = None
         self._returned_pages.clear()
 
     def _matches_action(self, image: MatLike, words: dict[str, MatchResultList]) -> bool:
@@ -161,6 +165,9 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
             'screenshot': path,
             'merit_increase': sum(verified.values()) if verified else self._settlement_merit,
             'merit_receipts': [{'amount': amount, 'screenshot': image} for image, amount in verified.items()],
+            'empty_before_visit': self.stop_evidence.get('empty_before_visit') is True
+            and self.stop_evidence.get('floor') == 2 and self.stop_evidence.get('empty_merit_tile') is True
+            and not verified and self._settlement_merit is None,
             'weekly_cap_confirmed': isinstance(cap, str) and bool(cap),
             'weekly_cap_screenshot': cap,
         })
@@ -207,7 +214,18 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
                         self.ctx.controller.btn_tap('east')
                 return self.round_retry('等待执照动画及结算退出', wait=0.8)
             readable, self._settlement_merit = self._read_settlement_merit()
+            if self.stop_evidence.get('empty_before_visit') and readable and self._settlement_merit is None:
+                if self._empty_settlement_at is None:
+                    self._empty_settlement_at = self.last_screenshot_time
+                if self.last_screenshot_time - self._empty_settlement_at < 0.8:
+                    return self.round_retry('复核空考察点结算奖励', wait=1)
             if not readable:
+                self._empty_settlement_at = None
+                # 执照升级时标题和 B 完成先出现，右侧八个奖励格随后才展开。
+                if self._reward_wait_since is None:
+                    self._reward_wait_since = self.last_screenshot_time
+                if self.last_screenshot_time - self._reward_wait_since < 6:
+                    return self.round_retry('等待终止结算奖励格展开', wait=0.8)
                 path = self.save_screenshot(prefix='macos_hollow_eval_settlement_unconfirmed')
                 return self.round_fail('终止结算的零号业绩回执尚未核实，已保留当前画面', data={'screenshot': path})
             self._settlement = self.save_screenshot(prefix='macos_hollow_eval_settlement')
