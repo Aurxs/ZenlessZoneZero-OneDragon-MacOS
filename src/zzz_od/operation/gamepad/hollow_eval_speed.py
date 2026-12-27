@@ -47,8 +47,9 @@ class GamepadHollowEvalPrepare(GamepadOperation):
         '施工废墟-前线', HollowEvalSpeedConfig.MISSION_NAME, '施工废墟-腹地', '施工废墟-核心',
     )
 
-    def __init__(self, ctx: ZContext) -> None:
+    def __init__(self, ctx: ZContext, allow_resource_download: bool = False) -> None:
         super().__init__(ctx, op_name='手柄准备零号业绩速刷', timeout_seconds=150)
+        self.allow_resource_download: bool = allow_resource_download
         self.transport: GamepadLostVoidTransport = GamepadLostVoidTransport(ctx, stop_at_hollow=True)
         self.navigation: GamepadTransportByCompendium = self.transport.navigation
         self._sent: set[str] = set()
@@ -125,7 +126,7 @@ class GamepadHollowEvalPrepare(GamepadOperation):
         )
 
     def _missing_resources(self) -> OperationRoundResult:
-        """仅在选关触发的下载弹窗取消，返回街区后仍报告缺少资源。"""
+        """默认取消并报告资源缺失，单次明确授权后才能确认下载。"""
         message = '枯萎之都缺少游戏资源，请在游戏中完成下载后重试'
         area = self.navigation._read_area(self.SCREEN, '手柄-速刷续接弹窗')
         if area is None or self.last_screenshot is None:
@@ -136,6 +137,14 @@ class GamepadHollowEvalPrepare(GamepadOperation):
             return self.round_fail(message)
         buttons = [word for word in ('确定', '取消') if word in words and len(words[word]) == 1
                    and has_filled_highlight(image, words[word].max.rect, 'yellow')]
+        if self.allow_resource_download:
+            if '确认下载' in self._sent:
+                return self.round_retry('等待资源下载响应', wait=1)
+            if buttons == ['确定']:
+                return self._tap_once('south', '确认下载')
+            if buttons == ['取消']:
+                return self._tap_once('dpad_right', '选择下载')
+            return self.round_retry('等待唯一下载焦点', wait=1)
         if buttons == ['确定']:
             return self._tap_once('dpad_left', '选择取消资源下载')
         if buttons == ['取消']:
@@ -236,7 +245,8 @@ class GamepadHollowEvalPrepare(GamepadOperation):
             return self.round_retry('等待已建档的区域焦点', wait=0.8)
         if self.transport._at_hollow_hub():
             if self._has_labels('手柄-枯萎之都入口', 'A'):
-                return self._tap_once('south', '进入枯萎之都')
+                action = '下载后进入枯萎之都' if '确认下载' in self._sent else '进入枯萎之都'
+                return self._tap_once('south', action)
             if self._has_labels('手柄-迷失之地入口', 'A'):
                 return self._tap_once('dpad_right', '移动到枯萎之都')
         return self.round_retry('等待施工废墟的已知状态', wait=0.8)

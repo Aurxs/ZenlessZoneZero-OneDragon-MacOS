@@ -110,6 +110,8 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
         self.timeout_seconds = 45
         self.stop_evidence: dict[str, object] = stop_evidence
         self.resume_settlement: bool = resume_settlement
+        self._settlement_sent: float = -1
+        self._settlement_retried: bool = False
         self._settlement: str | None = None
         self._settlement_merit: int | None = None
         self._settlement_cap: str | None = None
@@ -118,6 +120,8 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
 
     def handle_init(self) -> None:
         super().handle_init()
+        self._settlement_sent = -1
+        self._settlement_retried = False
         self._settlement = None
         self._settlement_merit = None
         self._settlement_cap = None
@@ -190,10 +194,17 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
             return None
         progress = nav._read_area(screen, '手柄-速刷结算进度')
         footer = nav._read_area(screen, '手柄-速刷完成按键')
-        if self._settlement is None and progress is not None and footer is not None and (
+        if progress is not None and footer is not None and (
             all(text in progress[1] for text in ('执照等级', '空洞层数'))
             and ('B完成' in footer[1] or ('B' in footer[1] and '完成' in footer[1]))
         ):
+            if self._settlement is not None:
+                # 执照升级动画会吞掉首次 B。只在同一结算、同一奖励、新帧仍有 B 完成时补一次。
+                if not self._settlement_retried and self.last_screenshot_time >= self._settlement_sent + 3:
+                    if self._read_settlement_merit() == (True, self._settlement_merit):
+                        self._settlement_retried = True
+                        self.ctx.controller.btn_tap('east')
+                return self.round_retry('等待执照动画及结算退出', wait=0.8)
             readable, self._settlement_merit = self._read_settlement_merit()
             if not readable:
                 path = self.save_screenshot(prefix='macos_hollow_eval_settlement_unconfirmed')
@@ -203,6 +214,7 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
                 return self.round_fail('未能留存结算回执，保持当前结算')
             if confirms_weekly_merit_cap(self.ctx.ocr.run_ocr(self.last_screenshot)):
                 self._settlement_cap = self._settlement
+            self._settlement_sent = self.last_screenshot_time
             self.ctx.controller.btn_tap('east')
         return self.round_retry('等待结束结算并返回街区', wait=0.8)
 

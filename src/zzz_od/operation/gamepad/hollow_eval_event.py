@@ -54,6 +54,7 @@ class GamepadHollowEvalEvent(GamepadOperation):
         super().__init__(ctx, op_name='手柄处理零号空洞事件', timeout_seconds=80)
         self.navigation: GamepadTransportByCompendium = GamepadTransportByCompendium(ctx, '作战', '周期征讨')
         self._last_action: tuple[str, ...] | None = None
+        self._retried_inline: bool = False
         self._last_frame_time: float = -1
         self._handled: bool = False
         self._event_frame: MatLike | None = None
@@ -65,6 +66,7 @@ class GamepadHollowEvalEvent(GamepadOperation):
 
     def handle_init(self) -> None:
         self._last_action = None
+        self._retried_inline = False
         self._last_frame_time = -1
         self._handled = False
         self._event_frame = None
@@ -209,6 +211,15 @@ class GamepadHollowEvalEvent(GamepadOperation):
             self._handled = True
         return self.round_retry('等待事件输入后的新状态', wait=0.7)
 
+    def _advance_inline(self, signature: tuple[str, ...]) -> OperationRoundResult:
+        """过场吞键时只允许同一无选项正文在三秒后补一次，不重发交易或选项。"""
+        if self._last_action != signature:
+            self._retried_inline = False
+        elif not self._retried_inline and self.last_screenshot_time - self._last_frame_time >= 3:
+            self._retried_inline = True
+            self._last_action = None
+        return self._tap('south', signature)
+
     def _pending(self, reason: str) -> OperationRoundResult:
         if self.node_retry_times >= 3:
             self.save_screenshot(prefix='macos_hollow_eval_event_unconfirmed')
@@ -220,6 +231,25 @@ class GamepadHollowEvalEvent(GamepadOperation):
         if area is None:
             return None
         image, words = area
+        if '确定' in words and len(words['确定']) == 1:
+            # 催化回执左右各有一个同名鸣徽，底部仅有一个居中的 A 确定。
+            button = words['确定'].max.rect
+            if 640 < button.center.x < 720 and button.center.y > 630:
+                for text, matches in words.items():
+                    label = re.fullmatch(r'\[([^\]]+)\](.+)', text)
+                    if label is None or len(matches) != 2:
+                        continue
+                    left, right = sorted((m.center for m in matches), key=lambda point: point.x)
+                    if not (370 < left.x < 475 and 875 < right.x < 990
+                            and 370 < left.y < 425 and abs(left.y - right.y) < 12):
+                        continue
+                    known = self.ctx.withered_domain.data_service.cate_2_resonium
+                    if not any(r.name == label[2] for r in known.get(label[1], ())):
+                        continue
+                    prompt = self._card_prompt_center(image, words, button)
+                    if (prompt is not None and 0 < button.center.x - prompt.x < 125
+                            and abs(button.center.y - prompt.y) < 20 and has_filled_highlight(image, button, 'yellow')):
+                        return self._tap('south', ('鸣徽催化完成', text))
         if '获得战利品' in words:
             return self._resonium_received()
         title = next((word for word, matches in words.items() if matches.max is not None
@@ -230,7 +260,10 @@ class GamepadHollowEvalEvent(GamepadOperation):
              and re.fullmatch(r'\[[^\]]+\].+', word)],
             key=lambda item: item[1].center.x,
         )
-        button = self.navigation._text_rect(words, '选择')
+        # “请选择要催化的鸣徽”也含“选择”，仅取卡片下方的独立按钮。
+        buttons = [match.rect for word, matches in words.items() if ''.join(word.split()) == '选择'
+                   for match in matches if match.center.y > 580]
+        button = buttons[0] if len(buttons) == 1 else None
         if title is None:
             if not names:
                 return None
@@ -282,7 +315,10 @@ class GamepadHollowEvalEvent(GamepadOperation):
         text = next(iter(name[1]))
         label = re.fullmatch(r'\[([^\]]+)\](.+)', text)
         known = self.ctx.withered_domain.data_service.cate_2_resonium
-        if label is None or not any(r.name == label[2] for r in known.get(label[1], ())):
+        # 仪玄影画的契合鸣徽未收入原通用鸣徽表，只在已获得的单卡回执识别。
+        if text != '[契合]守华照寂' and (label is None or not any(
+            r.name == label[2] for r in known.get(label[1], ())
+        )):
             return self._pending('未核对到原鸣徽表中的战利品')
         button = self.navigation._text_rect(footer[1], '确定')
         if button is not None and has_filled_highlight(footer[0], button, 'yellow'):
@@ -352,7 +388,7 @@ class GamepadHollowEvalEvent(GamepadOperation):
             if narrative and self.round_by_find_area(
                 self.last_screenshot, self.SCREEN, '手柄-速刷继续提示',
             ).is_success:
-                return self._tap('south', (event.event_name, narrative))
+                return self._advance_inline((event.event_name, narrative))
         headings = [
             word[1:-1] for word, matches in words.items() if re.fullmatch(r'「[^」]{1,12}」', word)
             and matches.max is not None and matches.max.center.y < 330
@@ -363,7 +399,7 @@ class GamepadHollowEvalEvent(GamepadOperation):
         if frames:
             return self._choose_right_option(title, image, words, frames)
         if self.round_by_find_area(self.last_screenshot, self.SCREEN, '手柄-速刷继续提示').is_success:
-            return self._tap('south', (title, *sorted(words)))
+            return self._advance_inline((title, *sorted(words)))
         return self._pending('未确认右侧对话的继续提示或选项')
 
     def _configured_list_event(self, words: dict[str, MatchResultList]) -> HallowZeroEvent | None:
@@ -371,7 +407,10 @@ class GamepadHollowEvalEvent(GamepadOperation):
         titles = {
             self._normalized_event_text(word) for word, matches in words.items()
             if matches.max is not None and 145 <= matches.max.x <= 229
-            and 47 <= matches.max.center.y <= 267 and matches.max.h <= 39
+            and matches.max.h <= 39 and (
+                47 <= matches.max.center.y <= 267
+                or (self._normalized_event_text(word) == '石头剪子布高手' and 15 <= matches.max.center.y < 47)
+            )
         }
         if not titles:
             return None
@@ -456,6 +495,13 @@ class GamepadHollowEvalEvent(GamepadOperation):
             (option, label, details) for option, label, details in safe
             if self.TIMED_TASK_EXIT in details or any(word in option.option_name for word in ('离开', '不需要', '拒绝'))
         ]
+        if event.event_name == '石头剪子布高手':
+            # 手势会进入押注，只允许退出。
+            leave = [row for row in safe if row[0].option_name == '不玩了']
+            safe = []
+        elif event.event_name in ('盗洞客', '事件搏命盗洞客'):
+            leave = [row for row in safe if row[0].option_name == '我不喜欢合作']
+            safe = [row for row in safe if row[0].option_name != '玩石头剪子布']
         choices = leave or safe
         if not choices:
             return self._pending('没有核实到原速刷配置中的事件选项')
@@ -634,11 +680,18 @@ class GamepadHollowEvalEvent(GamepadOperation):
         button = self._read(button_area)
         prompt = self._read(prompt_area)
         match = None if button is None else button[1].get(label)
-        return (
-            button is not None and match is not None and match.max is not None
-            and has_filled_highlight(button[0], match.max.rect, 'yellow')
-            and prompt is not None and {'A', '选择'} <= prompt[1].keys()
-        )
+        if (button is None or match is None or len(match) != 1 or match.max is None
+                or not has_filled_highlight(button[0], match.max.rect, 'yellow')
+                or prompt is None or '选择' not in prompt[1]):
+            return False
+        select = prompt[1]['选择'].max
+        if select is None:
+            return False
+        icons = list(prompt[1].get('A', ())) or list(self.ctx.tm.match_template(
+            prompt[0], 'ios_gamepad', 'lost_void_dialog_a', threshold=0.85,
+        ))
+        return any(0 < select.center.x - icon.center.x < 105
+                   and abs(select.center.y - icon.center.y) <= 20 for icon in icons)
 
     def _notice(self) -> OperationRoundResult | None:
         """接受支援或压力过载后，只关闭正文明确的单按钮提示。"""
