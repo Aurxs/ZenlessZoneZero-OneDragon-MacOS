@@ -1,0 +1,8 @@
+sub_dir: ios_gamepad
+template_id: hollow_rest_text
+template_name: 施工废墟窄棋盘休息区
+template_shape: rectangle
+auto_mask: true
+point_list:
+- 862, 421
+- 1057, 550
