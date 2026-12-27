@@ -112,7 +112,8 @@ def board_moved_one_tile(
 
 
 def _has_white_tiles(screen: MatLike, board: HollowZeroMap) -> bool:
-    """展开动画会把电视格中央填成近纯白，模型偶尔误判成有效格。"""
+    """展开时的白格或同列蓝紫过渡格都不能用于寻路。"""
+    pending: list[int] = []
     for node in board.nodes:
         rect = node.pos
         image = screen[
@@ -121,7 +122,11 @@ def _has_white_tiles(screen: MatLike, board: HollowZeroMap) -> bool:
         ]
         if image.size and np.all(image >= 225, axis=2).mean() >= 0.8:
             return True
-    return False
+        if node.entry.entry_name == '守门人' and image.size:
+            red, green, blue = image.mean(axis=(0, 1))
+            if blue > max(red, green) + 42 and abs(red - green) < 22:
+                pending.append(rect.center.x)
+    return len(pending) >= 2 and max(pending) - min(pending) < 35
 
 
 class GamepadHollowEvalStep(GamepadOperation):
@@ -230,6 +235,22 @@ class GamepadHollowEvalStep(GamepadOperation):
         return (crop.shape[0] >= 134 and crop.shape[1] >= 197
                 and self.ctx.tm.match_template(crop, 'ios_gamepad', 'hollow_elite_bangboo', threshold=0.9).max is not None)
 
+    def _shop_rest(self, board: HollowZeroMap, node: HollowZeroMapNode) -> bool:
+        """只有商人前的三格通道才通过休息区文字或睡眠邦布补认中间格。"""
+        if (self.last_screenshot is None or board.current_idx is None or len(board.nodes) != 3
+                or node.entry.entry_name not in ('未知', '休息区')
+                or neighbor_direction(board.nodes[board.current_idx], node) != (1, 0)):
+            return False
+        cells = _board_cells(board)
+        if cells.get((2, 0)) != '邦布商人':
+            return False
+        rect = node.pos
+        crop = self.last_screenshot[rect.y1:rect.y2, rect.x1:rect.x2]
+        return crop.shape[0] >= 130 and crop.shape[1] >= 196 and any(
+            self.ctx.tm.match_template(crop, 'ios_gamepad', f'hollow_rest_{key}', threshold=0.87).max is not None
+            for key in ('bangboo', 'text')
+        )
+
     def _board_number(self, area_name: str) -> int | None:
         if self.last_screenshot is None:
             return None
@@ -255,7 +276,26 @@ class GamepadHollowEvalStep(GamepadOperation):
         if after is None:
             return False
         if self.moved_node.entry.entry_name == '齿轮硬币箱':
-            rewarded = all(old < new for old, new in zip(self._before_reward, after, strict=True))
+            pressure, coins = self._before_reward
+            # 最后一只硬币箱可能同时触发压力过载。仍需同层、余额增加与商店靠近一格。
+            reset = (pressure == 90 and after[0] == 0 and self.floor is not None and self.floor == self._before_floor
+                     and self.direction == (1, 0) and self.before.get((2, 0)) == '邦布商人'
+                     and cells == {(1, 0): '邦布商人'})
+            rewarded = after[1] > coins and (after[0] > pressure or reset)
+            # 重复的两行收成一行时，原位与目标行会同分，必须另有同层硬币箱回执。
+            dx, dy = self.direction
+            if (rewarded and self.floor is not None and self.floor == self._before_floor
+                    and dx == 0 and abs(dy) == 1 and self.before.get(self.direction) == '齿轮硬币箱'
+                    and len(cells) >= 3 and len(set(cells.values())) >= 2 and set(self.before) == (
+                        set(cells) | {(x, dy) for x, _ in cells} | {self.direction}
+                    ) and all(y == 0 and self.before.get((x, dy)) == self.before.get((x, 0)) == name
+                              for (x, y), name in cells.items())):
+                return True
+        elif self.moved_node.entry.entry_name == '休息区':
+            pressure, coins = self._before_reward
+            rewarded = (self.floor == self._before_floor and self.direction == (1, 0)
+                        and self.before.get((2, 0)) == cells.get((1, 0)) == '邦布商人'
+                        and after[1] == coins and after[0] < pressure)
         elif self.moved_node.entry.entry_name == '扭蛋机' and self._before_resonium_count is not None:
             # 扭蛋机关格消失后只余一只相邻危机，压力加十、鸣徽加一，硬币不动。
             pressure, coins = self._before_reward
@@ -283,6 +323,18 @@ class GamepadHollowEvalStep(GamepadOperation):
 
     def _same_floor_portal(self, cells: dict[tuple[int, int], str]) -> bool:
         """传送点跨阶段不升层。连续两帧确认原棋盘消失、新棋盘稳定。"""
+        if (self.moved_node is not None and self.direction is not None and self.floor is not None
+                and self.floor == self._before_floor and self.moved_node.entry.entry_name in ('盲盒区域', '不宜久留')):
+            tile = self.moved_node.entry.entry_name
+            entered = tile == '盲盒区域'
+            if (self.before.get(self.direction) != tile or tile in cells.values() or len(cells) < 6
+                    or ('不宜久留' in cells.values()) != entered
+                    or len(set(cells.values()) ^ set(self.before.values())) < 3):
+                self._portal_layout = None
+                return False
+            previous = self._portal_layout
+            self._portal_layout = frozenset(cells.items())
+            return previous is not None and len(previous ^ self._portal_layout) <= 2
         if (self.moved_node is None or self.moved_node.entry.entry_name != '传送点'
                 or self.floor not in (2, 3) or self.floor != self._before_floor
                 or self.direction is None or self.before.get(self.direction) != '传送点'
@@ -494,7 +546,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         if priority is not None:
             neighbor, direction, goal = priority
             log.info('手柄优先前往%s：%s', goal.entry.entry_name, self.KEYS[direction])
-        elif prioritize_exit:
+        elif prioritize_exit and mainline_goals:
             path = self.save_screenshot(prefix='macos_hollow_eval_exit_route_unconfirmed')
             return self.round_fail('本层已有业绩回执，暂未核实可达的主线出口，已保留本局', data={'screenshot': path})
         else:
@@ -536,7 +588,13 @@ class GamepadHollowEvalStep(GamepadOperation):
             old_pos = direction[0] + dx, direction[1] + dy
             if (last_floor, last_phase) == phase and (old_pos, '传送点') in marks:
                 return self.round_retry('等待传送点动画结束', wait=0.6)
-        if self._elite_helper(board, neighbor):
+        if self._shop_rest(board, neighbor):
+            from copy import copy
+
+            neighbor = copy(neighbor)
+            neighbor.entry = hollow.data_service.name_2_entry['休息区']
+            cells[direction] = '休息区'
+        elif self._elite_helper(board, neighbor):
             from copy import copy
 
             neighbor = copy(neighbor)
@@ -549,7 +607,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         self.before_path = self.save_screenshot(prefix='macos_hollow_eval_step_before')
         dx, dy = direction
         capsule_lane = neighbor.entry.entry_name == '扭蛋机' and cells == {direction: '扭蛋机', (dx * 2, dy * 2): '危机'}
-        if self.use_challenge_route or capsule_lane or neighbor.entry.entry_name == '齿轮硬币箱':
+        if self.use_challenge_route or capsule_lane or neighbor.entry.entry_name in ('齿轮硬币箱', '休息区'):
             self._before_reward = resources if landmarks else self._reward_hud()
         if capsule_lane:
             self._before_resonium_count = self._board_number('手柄-棋盘鸣徽数量')
