@@ -19,7 +19,10 @@ from zzz_od.operation.gamepad.focus import (
     text_inside_frame,
 )
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
-from zzz_od.operation.gamepad.lost_void import GamepadLostVoidTransport
+from zzz_od.operation.gamepad.lost_void import (
+    GamepadLostVoidBackToWorld,
+    GamepadLostVoidTransport,
+)
 from zzz_od.operation.gamepad.transport_by_compendium import (
     GamepadTransportByCompendium,
 )
@@ -108,6 +111,46 @@ class GamepadHollowEvalPrepare(GamepadOperation):
         ]
         return selected[0] if len(selected) == 1 else None
 
+    def _resource_prompt(self) -> bool:
+        """枯萎资源可单独缺失，不能把下载当作普通选关或续接。"""
+        if self.last_screenshot is None:
+            return False
+        area = self.navigation._read_area(self.SCREEN, '手柄-速刷续接弹窗')
+        if area is None:
+            return False
+        words = area[1]
+        text = ''.join(''.join(word.split()) for word in words)
+        return {'资源下载', '确定', '取消'} <= words.keys() and all(
+            part in text for part in ('缺少相关资源', '下载对应资源后才能继续', '是否下载')
+        )
+
+    def _missing_resources(self) -> OperationRoundResult:
+        """仅在选关触发的下载弹窗取消，返回街区后仍报告缺少资源。"""
+        message = '枯萎之都缺少游戏资源，请在游戏中完成下载后重试'
+        area = self.navigation._read_area(self.SCREEN, '手柄-速刷续接弹窗')
+        if area is None or self.last_screenshot is None:
+            return self.round_fail(message)
+        image, words = area
+        labels = {''.join(word.split()) for word in self.ctx.ocr.run_ocr(self.last_screenshot)}
+        if 'A选择' not in labels and not {'A', '选择'} <= labels:
+            return self.round_fail(message)
+        buttons = [word for word in ('确定', '取消') if word in words and len(words[word]) == 1
+                   and has_filled_highlight(image, words[word].max.rect, 'yellow')]
+        if buttons == ['确定']:
+            return self._tap_once('dpad_left', '选择取消资源下载')
+        if buttons == ['取消']:
+            return self._tap_once('south', '取消下载')
+
+        return self.round_retry('等待确认唯一取消焦点', wait=0.8)
+
+    def _return_after_cancel(self) -> OperationRoundResult:
+        message = '枯萎之都缺少游戏资源，请在游戏中完成下载后重试'
+        if self.transport._at_hollow_hub():
+            result = GamepadLostVoidBackToWorld(self.ctx).execute()
+            if not result.success:
+                return self.round_fail(f'{message}，返回未确认')
+        return self.round_fail(message)
+
     def _resume_prompt(self) -> tuple[bool, bool] | None:
         """返回保留任务是否匹配、确认键是否可用。"""
         if self.last_screenshot is None:
@@ -148,6 +191,10 @@ class GamepadHollowEvalPrepare(GamepadOperation):
         """当前可核实的入口可接续，已在准备页则重新选关确认目标。"""
         self.navigation.last_screenshot = self.last_screenshot
         self.transport.last_screenshot = self.last_screenshot
+        if '取消下载' in self._sent:
+            return self._return_after_cancel()
+        if self._resource_prompt():
+            return self._missing_resources()
         prompt = self._resume_prompt()
         if prompt is not None:
             return self.round_success() if prompt[0] else self.round_fail('保留中的空洞任务不是施工废墟内部')
@@ -158,11 +205,15 @@ class GamepadHollowEvalPrepare(GamepadOperation):
         return self.round_by_op_result(self.transport.execute())
 
     @node_from(from_name='抵达零号空洞')
-    @operation_node(name='准备施工废墟内部', node_max_retry_times=18, timeout_seconds=40)
+    @operation_node(name='准备施工废墟内部', node_max_retry_times=18, timeout_seconds=90)
     def prepare(self) -> OperationRoundResult:
         """逐页核实焦点，只使用当前路线需要的方向键、A 和菜单键。"""
         self.navigation.last_screenshot = self.last_screenshot
         self.transport.last_screenshot = self.last_screenshot
+        if '取消下载' in self._sent:
+            return self._return_after_cancel()
+        if self._resource_prompt():
+            return self._missing_resources()
         prompt = self._resume_prompt()
         if prompt is not None:
             return self.round_success(self.STATUS_RESUME) if prompt[0] else self.round_fail(
