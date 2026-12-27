@@ -1,4 +1,4 @@
-"""专业挑战室普通材料单场，复用原编队、战斗与结算。"""
+"""专业挑战室材料单场，复用原编队、战斗与结算。"""
 from __future__ import annotations
 
 import re
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 
 class GamepadExpertChallenge(GamepadCombatSimulation):
-    """每场核对指定专业挑战室副本及四十电量，再复用既有战斗闭环。"""
+    """每场核对指定专业挑战室副本及所选模式电量，再复用既有战斗闭环。"""
 
     def __init__(self, ctx: ZContext, plan: ChargePlanItem, prepare_only: bool = False, config: ChargePlanConfig | None = None) -> None:
         super().__init__(ctx, plan, prepare_only=prepare_only, config=config)
@@ -37,7 +37,7 @@ class GamepadExpertChallenge(GamepadCombatSimulation):
     @property
     def expected_charge(self) -> int:
         """只用于比对，是否足够仍读取实际画面。"""
-        return 40
+        return self.plan.expert_cost
 
     def _found(self, area_name: str) -> bool:
         """专业挑战室有独立的等级位置，编队页继续共用已验证区域。"""
@@ -74,7 +74,9 @@ class GamepadExpertChallenge(GamepadCombatSimulation):
             if not self._preset_selected():
                 self.save_screenshot(prefix='macos_expert_wrong_target')
                 return self.round_fail(f'当前详情并非计划副本{self.plan.mission_type_name}')
-            return self.round_by_op_result(GamepadDisableBurnout(self.ctx, self.plan.mission_type_name).execute())
+            return self.round_by_op_result(GamepadSetBurnout(
+                self.ctx, self.plan.mission_type_name, self.plan.macos_burnout,
+            ).execute())
         return self.round_retry('等待专业挑战室详情', wait=1)
 
     def move_to_battle(self) -> None:
@@ -122,11 +124,12 @@ class GamepadInspectExpertLevels(GamepadOperation):
 
 
 
-class GamepadDisableBurnout(GamepadOperation):
-    """关闭已明确开启的燃竭模式，保留普通四十电量挑战语义。"""
+class GamepadSetBurnout(GamepadOperation):
+    """根据计划切换燃竭模式，实际消耗由详情和编队页再次复核。"""
 
-    def __init__(self, ctx: ZContext, target: str) -> None:
-        super().__init__(ctx, op_name='手柄关闭燃竭模式', timeout_seconds=30)
+    def __init__(self, ctx: ZContext, target: str, enabled: bool) -> None:
+        super().__init__(ctx, op_name='手柄设置燃竭模式', timeout_seconds=30)
+        self.enabled: bool = enabled is True
         self.target: str = target
         self._sent: bool = False
         self._confirmed: bool = False
@@ -135,8 +138,8 @@ class GamepadDisableBurnout(GamepadOperation):
         self._sent = False
         self._confirmed = False
 
-    @operation_node(name='核对燃竭关闭状态', is_start_node=True, node_max_retry_times=10)
-    def disable(self) -> OperationRoundResult:
+    @operation_node(name='核对燃竭状态', is_start_node=True, node_max_retry_times=10)
+    def configure(self) -> OperationRoundResult:
         """只有可见RS提示才切换；可恢复明确的退出确认，未知弹窗不确认。"""
         if self.last_screenshot is None:
             return self.round_retry('等待模式截图', wait=0.8)
@@ -145,7 +148,7 @@ class GamepadDisableBurnout(GamepadOperation):
         exit_prompt = all(part in text for part in (
             '是否退出', '燃竭模式', '恢复电量消耗和奖励产出至正常水平',
         ))
-        if exit_prompt:
+        if exit_prompt and not self.enabled:
             confirms = [match for word, matches in words.items() if word.replace(' ', '') == '确认'
                         for match in matches if has_filled_highlight(self.last_screenshot, match.rect, 'yellow')]
             if len(confirms) == 1 and not self._confirmed:
@@ -159,20 +162,22 @@ class GamepadDisableBurnout(GamepadOperation):
         mode = read_preset_area(self.ctx, self.last_screenshot, '手柄-燃竭开关', '专业挑战室')
         if mode is None:
             return self.round_retry('无法读取燃竭状态区域', wait=0.8)
-        text = ' '.join(word.replace(' ', '') for word in mode[1])
+        text = ' '.join(mode[1]).replace('燃 竭', '燃竭')
         if '燃竭' not in text:
+            if self.enabled:
+                return self.round_retry('目标未显示燃竭开关，不能按普通模式出战', wait=0.8)
             if self._sent:
                 return self.round_retry('切换后未确认OFF，不推断关闭成功', wait=0.8)
             return self.round_success('普通详情无燃竭开关，继续核对实际消耗')
         on = re.search(r'(?<![A-Za-z])ON(?![A-Za-z])', text) is not None
         off = re.search(r'(?<![A-Za-z])OFF(?![A-Za-z])', text) is not None
-        if off and not on:
-            return self.round_success('燃竭模式已关闭')
-        if on and not off:
+        if on != off:
+            if on == self.enabled:
+                return self.round_success('燃竭模式已开启' if on else '燃竭模式已关闭')
             if re.search(r'(?<![A-Za-z])RS(?![A-Za-z])', text) is None:
-                return self.round_fail('燃竭已开启但未识别对应RS提示，未猜测按键')
+                return self.round_fail('未识别对应RS提示，未猜测按键')
             if not self._sent:
                 self.ctx.controller.btn_tap('right_stick_click')
                 self._sent = True
-            return self.round_retry('等待燃竭OFF或关闭确认', wait=1)
+            return self.round_retry('等待燃竭切换或确认', wait=1)
         return self.round_retry('燃竭状态无法唯一确认', wait=0.8)

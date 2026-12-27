@@ -36,8 +36,8 @@ from zzz_od.operation.gamepad.double_reward import (
 )
 from zzz_od.operation.gamepad.ether_battery import GamepadSynthesizeEtherBattery
 from zzz_od.operation.gamepad.expert_challenge import (
-    GamepadDisableBurnout,
     GamepadExpertChallenge,
+    GamepadSetBurnout,
 )
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
 from zzz_od.operation.gamepad.notorious_hunt import GamepadHuntBackToWorld
@@ -119,7 +119,7 @@ def validate_macos_charge_plan(config: ChargePlanConfig) -> str | None:
                 return (
                     f'Mac 体力计划第 {index} 项的{labels[field]}“{value}”尚未支持；'
                     '目前仅支持训练/实战模拟室/基础/晋升/音擎改装/技能材料、默认等级、'
-                    '默认保留已保存数量、1至5张卡片，或区域巡防/专业挑战室普通副本；'
+                    '默认保留已保存数量、1至5张卡片，或区域巡防/专业挑战室普通或燃竭副本；'
                     '恶名深度追猎支持默认或Lv.30/40/50/60/65；当前编队或二十个预备编队'
                 )
         if plan.category_name in ('区域巡防', '专业挑战室', '恶名狩猎') and not plan.is_agent_plan and plan.mission_type_name not in charge_mission_names(plan.category_name):
@@ -319,7 +319,9 @@ class GamepadChargePlan(GamepadOperation):
         if self.current_plan.category_name == '恶名狩猎':
             return self.round_by_op_result(GamepadEnableDeepHunt(self.ctx, self._simulation.plan.mission_type_name).execute())
         if self.current_plan.category_name == '专业挑战室':
-            return self.round_by_op_result(GamepadDisableBurnout(self.ctx, self._simulation.plan.mission_type_name).execute())
+            return self.round_by_op_result(GamepadSetBurnout(
+                self.ctx, self._simulation.plan.mission_type_name, self._simulation.plan.macos_burnout,
+            ).execute())
         if self.current_plan.category_name == '区域巡防':
             return self.round_success('当前副本无需编辑卡片')
         return self.round_by_op_result(
@@ -424,7 +426,7 @@ class GamepadChargePlan(GamepadOperation):
             if self.config.skip_plan and self.current_plan is not None and self.current_charge is not None:
                 following = self.config.get_next_plan(self.current_plan)
                 while following is not None:
-                    required = {'区域巡防': 60, '专业挑战室': 40, '恶名狩猎': 60}.get(following.category_name)
+                    required = {'区域巡防': 60, '恶名狩猎': 60}.get(following.category_name)
                     if required is None:
                         required = following.estimated_charge_power
                     if self.current_charge >= required:

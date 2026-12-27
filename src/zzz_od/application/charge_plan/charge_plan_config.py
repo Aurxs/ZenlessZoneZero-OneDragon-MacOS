@@ -48,6 +48,13 @@ class ChargePlanItem:
     skipped: bool = field(default=False, repr=False, metadata={'persist': False})  # 单次运行中是否跳过
     skip_reason: str = field(default='', repr=False, compare=False, metadata={'persist': False})
 
+    macos_burnout: bool = False
+
+    @property
+    def expert_cost(self) -> int:
+        """仅显式开启的专业挑战室计划允许八十电量。"""
+        return 80 if self.category_name == '专业挑战室' and self.macos_burnout is True else 40
+
     def mark_skipped(self, reason: str) -> None:
         """保留本次跳过的原因，供运行结果展示。"""
         self.skipped = True
@@ -79,7 +86,7 @@ class ChargePlanItem:
         if self.category_name == '区域巡防':
             return 60
         if self.category_name == '专业挑战室':
-            return 40
+            return self.expert_cost
         if self.category_name == '恶名狩猎':
             return 60
         if self.category_name == '合成电池':
