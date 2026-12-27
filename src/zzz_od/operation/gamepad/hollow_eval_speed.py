@@ -49,6 +49,7 @@ class GamepadHollowEvalPrepare(GamepadOperation):
 
     def __init__(self, ctx: ZContext, allow_resource_download: bool = False) -> None:
         super().__init__(ctx, op_name='手柄准备零号业绩速刷', timeout_seconds=150)
+        self.resume_mission: str = HollowEvalSpeedConfig.MISSION_NAME
         self.allow_resource_download: bool = allow_resource_download
         self.transport: GamepadLostVoidTransport = GamepadLostVoidTransport(ctx, stop_at_hollow=True)
         self.navigation: GamepadTransportByCompendium = self.transport.navigation
@@ -175,7 +176,8 @@ class GamepadHollowEvalPrepare(GamepadOperation):
         title = ''.join(''.join(word.split()) for _, word in sorted(lines))
         if '当前正在处理' not in title or '是否继续' not in title:
             return None
-        same_mission = re.fullmatch(r'当前正在处理[：:]施工废墟[·•.-]内部是否继续[？?]', title) is not None
+        expected = r'[·•.-]'.join(re.escape(part) for part in self.resume_mission.split('-'))
+        same_mission = re.fullmatch(rf'当前正在处理[：:]{expected}是否继续[？?]', title.replace('廈', '厦')) is not None
         confirm = words.get('确认')
         can_submit = (
             confirm is not None and confirm.max is not None
@@ -187,6 +189,18 @@ class GamepadHollowEvalPrepare(GamepadOperation):
     def _is_ready(self) -> bool:
         return self._has_labels('手柄-六人编队标识', '领队', '队员') and self._has_labels(
             '手柄-六人编队底栏', '战斗设置', '出战',
+        )
+
+    def _inside_hollow(self) -> bool:
+        nav = self.navigation
+        area = '零号空洞-事件'
+        floor = nav._read_area(area, '手柄-走格层数')
+        bag = nav._read_area(area, '手柄-走格背包')
+        cards = nav._read_area(area, '手柄-速刷鸣徽')
+        return (floor is not None and nav._text_rect(floor[1], '当前层数') is not None
+                and bag is not None and '背包' in bag[1]) or (
+            cards is not None and 'A' in cards[1] and '选择' in cards[1]
+            and any('请' in text and '鸣徽' in text for text in cards[1])
         )
 
     def _tap_once(self, key: str, state: str) -> OperationRoundResult:
@@ -286,16 +300,7 @@ class GamepadHollowEvalDeploy(GamepadHollowEvalPrepare):
             self._deployed = True
             return self.round_retry('等待施工废墟出战加载', wait=1)
 
-        nav = self.navigation
-        area = '零号空洞-事件'
-        floor = nav._read_area(area, '手柄-走格层数')
-        bag = nav._read_area(area, '手柄-走格背包')
-        cards = nav._read_area(area, '手柄-速刷鸣徽')
-        if (floor is not None and nav._text_rect(floor[1], '当前层数') is not None
-                and bag is not None and '背包' in bag[1]) or (
-            cards is not None and 'A' in cards[1] and '选择' in cards[1]
-            and any('请' in text and '鸣徽' in text for text in cards[1])
-        ):
+        if self._inside_hollow():
             path = self.save_screenshot(prefix='macos_hollow_eval_deployed')
             return self.round_success('已进入施工废墟内部', data={'screenshot': path})
         if self.node_retry_times >= 30 and self.last_screenshot is not None:

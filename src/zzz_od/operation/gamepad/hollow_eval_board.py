@@ -147,6 +147,8 @@ class GamepadHollowEvalStep(GamepadOperation):
         self.navigation: GamepadTransportByCompendium = GamepadTransportByCompendium(ctx, '作战', '周期征讨')
         self.reuse_run: bool = reuse_run
         self.stop_on_merit: bool = stop_on_merit
+        self.use_challenge_route: bool = False
+        self._wall_inputs: int = 0
         self.before: dict[tuple[int, int], str] = {}
         self.before_path: str | None = None
         self._before_reward: tuple[int, int] | None = None
@@ -160,6 +162,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         self.merit_award_floor: int | None = None
         self._merit_sample: tuple[int, tuple[tuple[int, int], ...], bool] | None = None
         self._weekly_cap_proof: str | None = None
+        self._rest_layout: frozenset[tuple[tuple[int, int], str]] | None = None
         self._portal_layout: frozenset[tuple[tuple[int, int], str]] | None = None
         self._last_frame_time: float = -1
         self._recent_routes: deque[tuple[BoardState, tuple[int, int]]] = deque(maxlen=24)
@@ -180,6 +183,8 @@ class GamepadHollowEvalStep(GamepadOperation):
     def reset_move(self) -> None:
         """保留本局已核对的考察点记录，重新识别下一步。"""
         self._portal_layout = None
+        self._wall_inputs = 0
+        self._rest_layout = None
         self.before.clear()
         self.before_path = None
         self._before_reward = None
@@ -263,6 +268,19 @@ class GamepadHollowEvalStep(GamepadOperation):
             return False
         return rewarded and board_moved_one_tile(self.before, cells, self.direction, reward_confirmed=True)
 
+    def _entered_rest_area(self, cells: dict[tuple[int, int], str]) -> bool:
+        """压力过载可转到同层休息区。用压力归零、硬币不变和稳定的新布局核对。"""
+        if (not self.use_challenge_route or self._before_reward is None
+                or self._before_reward[0] < 90 or self.floor is None or self.floor != self._before_floor
+                or list(cells.values()).count('休息区') < 3 or '休息区' in self.before.values()
+                or self._reward_hud() != (0, self._before_reward[1])):
+            self._rest_layout = None
+            return False
+        layout = frozenset(cells.items())
+        stable = layout == self._rest_layout
+        self._rest_layout = layout
+        return stable
+
     def _same_floor_portal(self, cells: dict[tuple[int, int], str]) -> bool:
         """传送点跨阶段不升层。连续两帧确认原棋盘消失、新棋盘稳定。"""
         if (self.moved_node is None or self.moved_node.entry.entry_name != '传送点'
@@ -274,7 +292,11 @@ class GamepadHollowEvalStep(GamepadOperation):
             return False
         previous = self._portal_layout
         self._portal_layout = frozenset(cells.items())
-        return previous is not None and len(previous ^ self._portal_layout) <= 2
+        if previous is None:
+            return False
+        if self.use_challenge_route and len(previous & self._portal_layout) >= 6:
+            return len(previous ^ self._portal_layout) <= 6
+        return len(previous ^ self._portal_layout) <= 2
 
     def waiting_for_expansion(self) -> bool:
         return self._expanding_since is not None and time.monotonic() - self._expanding_since < 20
@@ -413,7 +435,21 @@ class GamepadHollowEvalStep(GamepadOperation):
             )
             cells = _board_cells(board)
             if not next_floor and not self._same_floor_portal(cells) and not board_moved_one_tile(self.before, cells, self.direction):
-                if not self._narrow_reward_receipt(cells):
+                if not self._narrow_reward_receipt(cells) and not self._entered_rest_area(cells):
+                    if (self.use_challenge_route and self.before.get(self.direction) == '残破的障碍物'
+                            and self.floor == self._before_floor and cells.get(self.direction) in ('空白未通行', '插件获取')
+                            and sum(cells.get(pos) == value for pos, value in self.before.items()) >= 3):
+                        # 破墙只改变相邻格，人物没有位移。不更新访问记录，重新寻路。
+                        self.reset_move()
+                        return self.round_wait('已核实相邻障碍物清除，重新寻路', wait=0.7)
+                    if (self.use_challenge_route and self.moved_node.entry.entry_name == '残破的障碍物'
+                            and cells.get(self.direction) == self.before.get(self.direction) == '残破的障碍物'
+                            and self.floor == self._before_floor and self.last_screenshot_time - self._last_frame_time >= 1
+                            and self._wall_inputs < self.moved_node.entry.can_visited_times):
+                        self._wall_inputs += 1
+                        self._last_frame_time = self.last_screenshot_time
+                        self.ctx.controller.btn_tap(self.KEYS[self.direction])
+                        return self.round_retry('等待相邻残破障碍物清除', wait=1)
                     return self.round_retry('等待棋盘行列或本格奖励回执', wait=0.7)
             self._record_progress()
             path = self.save_screenshot(prefix='macos_hollow_eval_step')
@@ -443,7 +479,11 @@ class GamepadHollowEvalStep(GamepadOperation):
             self.floor in (1, 2) and self.merit_award_floor == self.floor
         ) or (self._mainline_phase == phase and not point_visible)
         mainline_goals = [node for name in self.MAINLINE_EXITS for node in board.nodes if node.entry.entry_name == name]
-        if prioritize_exit:
+        if self.use_challenge_route:
+            # 普通枯萎之都使用原挑战方案的寻路，不能强制去业绩点或提前离开。
+            prioritize_exit = False
+            goals = []
+        elif prioritize_exit:
             goals = mainline_goals
         else:
             goals = [
@@ -460,6 +500,14 @@ class GamepadHollowEvalStep(GamepadOperation):
         else:
             target = hollow.get_next_to_move(board)
             neighbor = target.path_first_node if target is not None else None
+            if self.use_challenge_route and target is not None:
+                # 上游可一次点击跨越空白走廊。手柄逐格走时，在同一目标下比较有向路径长度。
+                avoid = set(hollow._get_avoid())
+                if target.path_step_cnt == 1:
+                    avoid.update(n.entry.entry_name for n in board.nodes if n.entry.entry_name != '空白已通行')
+                direct = route_around_loop(board, [target], tried, avoid, exclude_unknown=True)
+                if direct is not None:
+                    neighbor = direct[0]
             if neighbor is None or not any(board.nodes[idx] is neighbor for idx in board.edges.get(board.current_idx, ())):
                 # 动画结束前原寻路可能只给出虚拟邻格。由单步重试或探索停滞上限收口。
                 self._last_frame_time = self.last_screenshot_time
@@ -469,7 +517,7 @@ class GamepadHollowEvalStep(GamepadOperation):
                 return self.round_retry('等待明确的邻格方向', wait=0.7)
             if direction in tried:
                 avoid = set(hollow._get_avoid())
-                bypass = route_around_loop(board, [target], tried, avoid)
+                bypass = route_around_loop(board, [target], tried, avoid, exclude_unknown=self.use_challenge_route)
                 if (bypass is None and target.entry.entry_name == '诡雾' and not point_visible
                         and self._mainline_phase != phase):
                     bypass = route_around_loop(board, mainline_goals, set(), avoid)
@@ -482,6 +530,12 @@ class GamepadHollowEvalStep(GamepadOperation):
                     return self.round_fail('同一棋盘的原方向已经走过，当前没有可达目标的其他方向', data={'screenshot': path})
                 neighbor, direction, goal = bypass
                 log.info('手柄离开重复路线，%s 朝 %s 移动', self.KEYS[direction], goal.entry.entry_name)
+        if self.use_challenge_route and neighbor.entry.entry_name == '失联' and self._recent_routes:
+            # 传送点刷新动画可能短暂被识别为失联。沿上一格的实际位移还原坐标，等当前帧自己恢复。
+            (last_floor, last_phase, marks, _), (dx, dy) = self._recent_routes[-1]
+            old_pos = direction[0] + dx, direction[1] + dy
+            if (last_floor, last_phase) == phase and (old_pos, '传送点') in marks:
+                return self.round_retry('等待传送点动画结束', wait=0.6)
         if self._elite_helper(board, neighbor):
             from copy import copy
 
@@ -495,7 +549,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         self.before_path = self.save_screenshot(prefix='macos_hollow_eval_step_before')
         dx, dy = direction
         capsule_lane = neighbor.entry.entry_name == '扭蛋机' and cells == {direction: '扭蛋机', (dx * 2, dy * 2): '危机'}
-        if capsule_lane or neighbor.entry.entry_name == '齿轮硬币箱':
+        if self.use_challenge_route or capsule_lane or neighbor.entry.entry_name == '齿轮硬币箱':
             self._before_reward = resources if landmarks else self._reward_hud()
         if capsule_lane:
             self._before_resonium_count = self._board_number('手柄-棋盘鸣徽数量')
@@ -503,6 +557,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         self.before_board = board
         self._before_floor = self.floor
         self.moved_node = neighbor
+        self._wall_inputs = 1
         self.direction = direction
         self._last_frame_time = self.last_screenshot_time
         self.ctx.controller.btn_tap(self.KEYS[direction])
@@ -639,13 +694,17 @@ class GamepadHollowEvalExplore(GamepadOperation):
             changed = previous_event != self.event._last_action
         else:
             if self._combat_wait_until is not None:
-                if time.monotonic() < self._combat_wait_until:
-                    return self.round_wait('已请求进入战斗格，等待过场与手柄 HUD', wait=0.8)
-                # 危机格可能只触发事件。等待战斗结束后只校验原位移，不再选路或发键。
-                if (self.step.direction is not None and self.step.before_board is not None
-                        and self.step.waits_for_battle() and self.step.move().is_success):
+                remaining = self._combat_wait_until - time.monotonic()
+                # 普通危机格可能只触发事件。过场后仅检查待确认的位移，不能重新寻路或发键。
+                crisis = self.step.moved_node is not None and self.step.moved_node.entry.entry_name == '危机'
+                if (remaining <= 0 or (crisis and remaining <= 22)) and (
+                    self.step.direction is not None and self.step.before_board is not None
+                    and self.step.waits_for_battle() and self.step.move().is_success
+                ):
                     self._combat_wait_until = None
                     return self._count_step() or self.round_wait('事件结束，已核对战斗格位移', wait=0.8)
+                if remaining > 0:
+                    return self.round_wait('已请求进入战斗格，等待过场与手柄 HUD', wait=0.8)
                 path = self.save_screenshot(prefix='macos_hollow_eval_battle_loading_unconfirmed')
                 return self.round_fail('战斗格后未核实手柄 HUD', data={
                     'steps': self.completed, 'before_screenshot': self.step.before_path, 'screenshot': path,

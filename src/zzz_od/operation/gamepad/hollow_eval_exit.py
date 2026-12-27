@@ -35,6 +35,7 @@ class GamepadHollowEvalSuspend(GamepadOperation):
     def __init__(self, ctx: ZContext) -> None:
         super().__init__(ctx, op_name='手柄暂离施工废墟', timeout_seconds=30)
         self.navigation: GamepadTransportByCompendium = GamepadTransportByCompendium(ctx, '作战', '周期征讨')
+        self.mission_title: str = '施工废墟·内部'
         self._menu_requested: bool = False
         self._leave_requested: bool = False
         self._confirmed: bool = False
@@ -80,7 +81,7 @@ class GamepadHollowEvalSuspend(GamepadOperation):
         mission = nav._read_area(self.SCREEN, '手柄-速刷战况副本')
         footer = nav._read_area(self.SCREEN, '手柄-速刷战况底栏')
         if (tab is not None and '战况' in tab[1] and mission is not None
-                and nav._text_rect(mission[1], '施工废墟·内部') is not None and footer is not None
+                and nav._text_rect(mission[1], self.mission_title) is not None and footer is not None
                 and all(text in footer[1] for text in ('暂离', '放弃', '返回'))
                 and self._matches_action(*footer)):
             self.ctx.controller.btn_tap(self.KEY)
@@ -190,7 +191,7 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
         screen = '零号空洞-入口'
         title = nav._read_area(screen, '手柄-速刷结算标题')
         heading = ''.join(''.join(word.split()) for word in title[1]) if title is not None else ''
-        if heading != '施工废墟·内部MISSIONFAILED':
+        if heading.replace('廈', '厦') != f'{self.mission_title}MISSIONFAILED':
             return None
         progress = nav._read_area(screen, '手柄-速刷结算进度')
         footer = nav._read_area(screen, '手柄-速刷完成按键')
@@ -235,12 +236,15 @@ class GamepadHollowEvalFinish(GamepadHollowEvalSuspend):
             self._returned_pages.add(page)
         return self.round_retry(f'等待从{page}返回', wait=0.8)
 
+    def _valid_stop(self, floor: int, empty_tile: bool) -> bool:
+        return 1 <= floor <= 3 and (floor == 3 or empty_tile)
+
     @operation_node(name='确认暂离并返回街区', is_start_node=True, node_max_retry_times=24)
     def leave(self) -> OperationRoundResult:
         floor = self.stop_evidence.get('floor')
         empty_tile = self.stop_evidence.get('empty_merit_tile')
-        if (type(floor) is not int or not 1 <= floor <= 3 or type(empty_tile) is not bool
-                or (floor != 3 and not empty_tile) or not self.stop_evidence.get('screenshot')):
+        if (type(floor) is not int or type(empty_tile) is not bool
+                or not self._valid_stop(floor, empty_tile) or not self.stop_evidence.get('screenshot')):
             return self.round_fail('缺少本次已核实的业绩停止结果，保持当前挑战')
         if self.resume_settlement and not self._confirmed:
             settlement = self._finish_settlement()
