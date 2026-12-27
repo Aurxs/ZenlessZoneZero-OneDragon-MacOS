@@ -339,7 +339,7 @@ class GamepadLostVoidTransport(GamepadOperation):
         selected = [text for text, matches in words.items() if matches.max is not None and (
             text_inside_frame(matches.max.rect, frames)
             or len(buttons) == 1 and 0 < buttons[0].center.y - matches.max.center.y < 170
-        ) and matches.max.center.x < 500]
+        ) and matches.max.center.x < 500 and any('一' <= c <= '龥' for c in text)]
         if len(selected) == 1:
             current = selected[0]
             if '迷失之地' in current:
