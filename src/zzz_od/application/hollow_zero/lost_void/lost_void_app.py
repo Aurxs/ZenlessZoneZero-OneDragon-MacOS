@@ -300,6 +300,10 @@ class LostVoidApp(ZApplication):
     @node_from(from_name='矩阵行动-点击预备编队')
     @operation_node(name='矩阵行动-选择预备编队', node_max_retry_times=7)
     def matrix_select_team(self) -> OperationRoundResult:
+        if sys.platform == 'darwin':
+            from zzz_od.operation.gamepad.matrix_party import GamepadMatrixPreset
+
+            return self.round_by_op_result(GamepadMatrixPreset(self.ctx).execute())
         # 初始为较高的匹配阈值，如果超过5次匹配失败则改用0.5的阈值兜底
         lcs_percent = 0.7 if self.node_retry_times < 5 else 0.5
 
@@ -414,6 +418,10 @@ class LostVoidApp(ZApplication):
     @operation_node(name='矩阵行动-点击协战代理人')
     def matrix_click_support_agent(self) -> OperationRoundResult:
         """在矩阵行动页面点击协战代理人。"""
+        if sys.platform == 'darwin':
+            from zzz_od.operation.gamepad.matrix_party import GamepadMatrixSupportPanel
+
+            return self.round_by_op_result(GamepadMatrixSupportPanel(self.ctx).execute())
         return self.round_by_find_and_click_area(
             self.last_screenshot,
             '迷失之地-矩阵行动-编队选择',
@@ -433,6 +441,10 @@ class LostVoidApp(ZApplication):
     @node_from(from_name='矩阵行动-等待代理人列表')
     @operation_node(name='矩阵行动-选择协战代理人')
     def matrix_select_support_agent(self) -> OperationRoundResult:
+        if sys.platform == 'darwin':
+            from zzz_od.operation.gamepad.matrix_party import GamepadMatrixSupport
+
+            return self.round_by_op_result(GamepadMatrixSupport(self.ctx).execute())
         area = self.ctx.screen_loader.get_area('迷失之地-矩阵行动-编队选择', '代理人列表')
         support_team_area = self.ctx.screen_loader.get_area('迷失之地-矩阵行动-编队选择', '协战编队槽')
         support_team_property = self.ctx.screen_loader.get_area('迷失之地-矩阵行动-编队选择', '协战代理人属性')

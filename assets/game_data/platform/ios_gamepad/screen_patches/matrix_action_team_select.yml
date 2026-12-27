@@ -27,3 +27,38 @@ added_areas:
   - 6
   - 710
   - 95
+- area_name: 手柄-编队列表
+  area_type: none
+  pc_rect:
+  - 62
+  - 158
+  - 705
+  - 1066
+- area_name: 手柄-主战槽
+  area_type: none
+  pc_rect:
+  - 733
+  - 161
+  - 1840
+  - 305
+- area_name: 手柄-协战槽
+  area_type: none
+  pc_rect:
+  - 735
+  - 368
+  - 1840
+  - 496
+- area_name: 手柄-协战属性
+  area_type: none
+  pc_rect:
+  - 738
+  - 502
+  - 1831
+  - 925
+- area_name: 手柄-协战列表
+  area_type: none
+  pc_rect:
+  - 65
+  - 7
+  - 704
+  - 914
