@@ -487,7 +487,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
             icon=FluentIcon.FLAG,
             title='多倍活动',
             content=(
-                'Mac 仅支持实战模拟室多倍活动；区域巡防多倍活动待手柄画面验证'
+                '模拟室按卡数，区域巡防按每场60电量计算。巡防需先选择副本，活动正例待实测。'
                 if sys.platform == 'darwin' else
                 '开启后，自动识别并执行多倍活动；执行数量取活动剩余数量与当前电量可承担数量的较小值'
             ),
@@ -515,7 +515,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
             self.combat_simulation_double_reward_config_card
         )
         self.area_patrol_double_reward_config_card: MultiRewardEventConfigCard | None = None
-        if sys.platform == 'win32':
+        if sys.platform in ('darwin', 'win32'):
             self.area_patrol_double_reward_config_card = MultiRewardEventConfigCard(
                 self.ctx,
                 category_name='区域巡防',

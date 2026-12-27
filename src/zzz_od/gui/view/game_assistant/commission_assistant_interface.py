@@ -1,5 +1,7 @@
+import sys
+
 from PySide6.QtWidgets import QVBoxLayout, QWidget
-from qfluentwidgets import FluentIcon
+from qfluentwidgets import BodyLabel, FluentIcon, PushButton
 
 from one_dragon.base.operation.application import application_const
 from one_dragon_qt.utils.config_utils import get_prop_adapter
@@ -68,7 +70,7 @@ class CommissionAssistantRunInterface(AppRunInterface):
         )
         right_layout.addWidget(self.dialog_option_opt)
 
-        self.dialog_click_interval_opt = DoubleSpinBoxSettingCard(icon=FluentIcon.DATE_TIME, title='对话点击间隔(秒)')
+        self.dialog_click_interval_opt = DoubleSpinBoxSettingCard(icon=FluentIcon.DATE_TIME, title='对话推进间隔（秒）' if sys.platform == 'darwin' else '对话点击间隔(秒)')
         self.dialog_click_interval_opt.spin_box.setSingleStep(0.05)
         left_layout.addWidget(self.dialog_click_interval_opt)
 
@@ -92,6 +94,17 @@ class CommissionAssistantRunInterface(AppRunInterface):
         self.auto_battle_switch_opt = KeySettingCard(icon=FluentIcon.GAME, title='自动战斗开关', content='按键后，进入/退出自动战斗')
         right_layout.addWidget(self.auto_battle_switch_opt)
 
+        if sys.platform == 'darwin':
+            self.dodge_switch_opt.hide()
+            self.auto_battle_switch_opt.hide()
+            self.story_mode_opt.hide()
+            right_layout.addWidget(BodyLabel('运行中切换模式，剧情跳过、短信和钓鱼暂不支持'))
+            for mode, label in enumerate(('普通对话', '自动闪避', '自动战斗')):
+                button = PushButton(label)
+                button.clicked.connect(lambda checked=False, value=mode: self.ctx.dispatch_event(
+                    commission_assistant_const.MAC_MODE_EVENT, value,
+                ))
+                right_layout.addWidget(button)
         return layout
 
     def on_interface_shown(self) -> None:

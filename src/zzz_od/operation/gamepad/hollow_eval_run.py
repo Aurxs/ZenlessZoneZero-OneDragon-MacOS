@@ -23,7 +23,7 @@ class GamepadHollowEvalRun(GamepadOperation):
     """以原速刷配置执行固定路线，记录以实际最终回执为准。"""
 
     def __init__(self, ctx: ZContext) -> None:
-        super().__init__(ctx, op_name='手柄零号业绩速刷', timeout_seconds=1200)
+        super().__init__(ctx, op_name='手柄零号业绩速刷', timeout_seconds=2160)
 
     @operation_node(name='进入施工废墟内部', is_start_node=True)
     def enter(self) -> OperationRoundResult:

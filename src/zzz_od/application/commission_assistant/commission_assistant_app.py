@@ -1,4 +1,6 @@
+import sys
 import time
+from typing import TYPE_CHECKING
 
 from cv2.typing import MatLike
 
@@ -12,7 +14,8 @@ from one_dragon.base.operation.operation_base import OperationResult
 from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_round_result import (
-    OperationRoundResult, OperationRoundResultEnum,
+    OperationRoundResult,
+    OperationRoundResultEnum,
 )
 from one_dragon.utils import cv2_utils, str_utils
 from one_dragon.utils.i18_utils import gt
@@ -27,6 +30,9 @@ from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.hollow_zero.event import hollow_event_utils
 from zzz_od.operation.wait_normal_world import WaitNormalWorld
+
+if TYPE_CHECKING:
+    from zzz_od.operation.gamepad.commission_assistant import MacCommissionSession
 
 
 class CommissionAssistantApp(ZApplication):
@@ -66,13 +72,34 @@ class CommissionAssistantApp(ZApplication):
                                              self.config.dialog_click_interval)  # 选项的最小点击间隔(需要等待点击动画结束)
         self.dialog_clicked: bool = False  # 有些对话框内容为'......', ocr不识别, 故引进这个参数, 使得结束对话框点击之后的3次识别不到任何内容时也点击屏幕
 
-    def handle_init(self):
+        self._mac_session: MacCommissionSession | None = None
+
+    def handle_init(self) -> None:
+        if sys.platform == 'darwin':
+            from zzz_od.operation.gamepad.commission_assistant import (
+                MacCommissionSession,
+            )
+
+            self.run_mode = 0
+            self._mac_session = MacCommissionSession(self)
         self._listen_btn()
 
+    def _change_mode(self, event: ContextEventItem) -> None:
+        """界面只请求切换，输入和策略均由原应用轮询线程处理。"""
+        if self.ctx.run_context.is_context_running and event.data in (0, 1, 2):
+            self.run_mode = event.data
+
+
     def _unlisten_btn(self) -> None:
+        if self._mac_session is not None:
+            self.ctx.unlisten_event(commission_assistant_const.MAC_MODE_EVENT, self._change_mode)
+            return
         self.ctx.unlisten_event(ContextKeyboardEventEnum.PRESS.value, self._on_key_press)
 
     def _listen_btn(self) -> None:
+        if self._mac_session is not None:
+            self.ctx.listen_event(commission_assistant_const.MAC_MODE_EVENT, self._change_mode)
+            return
         self.ctx.listen_event(ContextKeyboardEventEnum.PRESS.value, self._on_key_press)
 
     def _on_key_press(self, event: ContextEventItem):
@@ -101,6 +128,8 @@ class CommissionAssistantApp(ZApplication):
     @node_from(from_name='钓鱼', success=False)
     @operation_node(name='委托助手', is_start_node=True)
     def dialog_mode(self) -> OperationRoundResult:
+        if self._mac_session is not None:
+            return self._mac_session.tick()
         if self._need_pause_in_background():
             return self.round_wait('等待游戏切换至前台', wait=1)
 
@@ -232,7 +261,7 @@ class CommissionAssistantApp(ZApplication):
             if self.chosen_opt_last_time > 0 \
                     and now - self.chosen_opt_last_time > self.CHOSEN_OPT_MAX_SEC + self.option_click_interval_min \
                     and mr.data == self.chosen_opt \
-                    and self.check_same_opts(set([i.data for i in ocr_result_list])):
+                    and self.check_same_opts({i.data for i in ocr_result_list}):
                 # 忽略一直选择但是仍然存在的选项
                 continue
 
@@ -401,9 +430,7 @@ class CommissionAssistantApp(ZApplication):
         )
         keywords = ['菜单', '跳过', '自动']
         match_word, _ = ocr_utils.match_word_list_by_priority(ocr_result_map, keywords)
-        if match_word is not None:
-            return True
-        return False
+        return match_word is not None
 
     @node_from(from_name='委托助手', status='检测剧情模式')
     @operation_node(name='剧情模式', node_max_retry_times=5)
@@ -610,18 +637,27 @@ class CommissionAssistantApp(ZApplication):
     def handle_pause(self):
         ZApplication.handle_pause(self)
         self._unlisten_btn()
+        if self._mac_session is not None:
+            self._mac_session.close()
+            return
         if self.run_mode != 0:
             self.ctx.auto_battle_context.stop_auto_battle()
 
     def handle_resume(self) -> None:
         ZApplication.handle_resume(self)
         self._listen_btn()
+        if self._mac_session is not None:
+            return
         if self.run_mode != 0:
             self.ctx.auto_battle_context.resume_auto_battle()
 
     def after_operation_done(self, result: OperationResult):
-        ZApplication.after_operation_done(self, result)
-        self._unlisten_btn()
+        try:
+            if self._mac_session is not None:
+                self._mac_session.close()
+        finally:
+            self._unlisten_btn()
+            ZApplication.after_operation_done(self, result)
 
 
 def __debug():
