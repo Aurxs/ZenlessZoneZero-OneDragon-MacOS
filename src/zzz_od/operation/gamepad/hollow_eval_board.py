@@ -166,6 +166,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         self._confirmed_merit_floor: int | None = None
         self.merit_award_floor: int | None = None
         self._merit_sample: tuple[int, tuple[tuple[int, int], ...], bool] | None = None
+        self._empty_frame: float | None = None
         self._weekly_cap_proof: str | None = None
         self._rest_layout: frozenset[tuple[tuple[int, int], str]] | None = None
         self._portal_layout: frozenset[tuple[tuple[int, int], str]] | None = None
@@ -200,6 +201,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         self.floor = None
         self._before_floor = None
         self._merit_sample = None
+        self._empty_frame = None
         self._last_frame_time = -1
 
     def active_board(self) -> HollowZeroMap | None:
@@ -417,6 +419,25 @@ class GamepadHollowEvalStep(GamepadOperation):
         self._record_progress()
         return True
 
+    def _empty_behind_gate(self, board: HollowZeroMap) -> bool:
+        """第二层未开门时，原模型和灰色空点图案须同时成立，排除已领取后的空格。"""
+        if (self.floor != 2 or self.last_screenshot is None or self._confirmed_merit_floor is not None
+                or self.merit_award_floor is not None or self.ctx.withered_domain.level_info.phase != 1
+                or board.contains_entry('业绩考察点') or self.ctx.withered_domain.had_been_entry('业绩考察点')):
+            return False
+        empty = [node for node in board.nodes if node.entry.entry_name == '业绩考察点空']
+        if len(empty) != 1 or empty[0].confidence < .9:
+            return False
+        rect = empty[0].pos
+        if not any(node.entry.entry_name.startswith('门扉禁闭-') and node.confidence >= .9
+                   and abs(node.pos.center.x - rect.center.x) <= rect.width * 1.5
+                   and abs(node.pos.center.y - rect.center.y) <= rect.height * 1.5 for node in board.nodes):
+            return False
+        tile = self.last_screenshot[rect.y1:rect.y2, rect.x1:rect.x2]
+        if tile.shape[0] < 70 or tile.shape[1] < 91 or np.mean(np.ptp(tile, axis=2)) > 25:
+            return False
+        return self.ctx.tm.match_template(tile, 'ios_gamepad', 'hollow_merit_empty', threshold=.87).max is not None
+
     def _merit_stop(self, board: HollowZeroMap) -> OperationRoundResult | None:
         """复用第三层考察点后的退出语义，结算前只交付观察结果。"""
         if not self.stop_on_merit or self.floor is None:
@@ -438,7 +459,9 @@ class GamepadHollowEvalStep(GamepadOperation):
                 and confirms_weekly_merit_cap(self.ctx.ocr.run_ocr(self.last_screenshot))):
             self._weekly_cap_proof = self.save_screenshot(prefix='macos_hollow_eval_weekly_cap')
         sample = self.floor, empty_cells, merit_taken
+        empty_verified = bool(empty_cells) and self._empty_behind_gate(board)
         if sample != self._merit_sample:
+            self._empty_frame = self.last_screenshot_time if empty_verified else None
             self._merit_sample = sample
             return self.round_retry('复核业绩考察点与退出条件', wait=0.8)
         path = self.save_screenshot(prefix='macos_hollow_eval_stop_ready')
@@ -446,6 +469,10 @@ class GamepadHollowEvalStep(GamepadOperation):
             'floor': self.floor, 'empty_merit_tile': bool(empty_cells), 'screenshot': path,
             'weekly_cap_screenshot': self._weekly_cap_proof,
         }
+        if (empty_verified and self._empty_frame is not None and self.last_screenshot_time > self._empty_frame
+                and path):
+            evidence['empty_before_visit'] = True
+            return self.round_success(self.STATUS_READY_TO_LEAVE, data=evidence)
         if self._weekly_cap_proof is None and not merit_taken:
             return self.round_fail('零号业绩领取或周上限尚未核实，已保留本局', data=evidence)
         return self.round_success(self.STATUS_READY_TO_LEAVE, data=evidence)

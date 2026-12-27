@@ -1,0 +1,8 @@
+sub_dir: ios_gamepad
+template_id: hollow_merit_empty
+template_name: 灰色空业绩考察点
+template_shape: rectangle
+auto_mask: true
+point_list:
+- 1460, 333
+- 1551, 403

@@ -66,10 +66,13 @@ class HollowEvalSpeedApp(WitheredDomainApp):
             receipt = result.data
             record.check_and_update_status()
             record.update('daily_run_times', record.daily_run_times + 1, save=False)
-            if receipt.get('weekly_cap_confirmed') is True and receipt.get('weekly_cap_screenshot'):
+            empty = (receipt.get('empty_before_visit') is True and receipt.get('merit_increase') is None
+                     and all(receipt.get(key) for key in ('stop_screenshot', 'settlement_screenshot', 'screenshot')))
+            if empty or (receipt.get('weekly_cap_confirmed') is True and receipt.get('weekly_cap_screenshot')):
                 record.update('no_eval_point', True, save=False)
                 record.update_status(AppRunRecord.STATUS_SUCCESS)
-                return self.round_success('已核实本周零号业绩已满', data=receipt)
+                status = '已核实未开启的空业绩考察点' if empty else '已核实本周零号业绩已满'
+                return self.round_success(status, data=receipt)
             increase = receipt.get('merit_increase')
             if type(increase) is not int or increase <= 0:
                 record.update_status(AppRunRecord.STATUS_FAIL)
