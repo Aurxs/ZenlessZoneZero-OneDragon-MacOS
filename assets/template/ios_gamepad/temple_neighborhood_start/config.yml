@@ -1,0 +1,8 @@
+sub_dir: ios_gamepad
+template_id: temple_neighborhood_start
+template_name: 随便观邻里街坊菜单键
+template_shape: rectangle
+auto_mask: true
+point_list:
+- 1343, 896
+- 1384, 937
