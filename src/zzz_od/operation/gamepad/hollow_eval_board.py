@@ -50,7 +50,9 @@ if TYPE_CHECKING:
         HollowZeroMapNode,
     )
 
-BoardState = tuple[int | None, int, tuple[tuple[tuple[int, int], str], ...], tuple[int, int] | None]
+Landmarks = tuple[tuple[tuple[int, int], str], ...]
+BoardState = tuple[int | None, int, Landmarks, tuple[int, int] | None]
+ChallengeState = tuple[int | None, int, Landmarks, tuple[int, int] | None, str]
 
 
 def _board_cells(board: HollowZeroMap) -> dict[tuple[int, int], str]:
@@ -153,10 +155,11 @@ class GamepadHollowEvalStep(GamepadOperation):
         self.reuse_run: bool = reuse_run
         self.stop_on_merit: bool = stop_on_merit
         self.use_challenge_route: bool = False
-        self._wall_inputs: int = 0
+        self._direction_inputs: int = 0
         self.before: dict[tuple[int, int], str] = {}
         self.before_path: str | None = None
         self._before_reward: tuple[int, int] | None = None
+        self.battle_returned: bool = False
         self._before_resonium_count: int | None = None
         self.direction: tuple[int, int] | None = None
         self.moved_node: HollowZeroMapNode | None = None
@@ -171,7 +174,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         self._rest_layout: frozenset[tuple[tuple[int, int], str]] | None = None
         self._portal_layout: frozenset[tuple[tuple[int, int], str]] | None = None
         self._last_frame_time: float = -1
-        self._recent_routes: deque[tuple[BoardState, tuple[int, int]]] = deque(maxlen=24)
+        self._recent_routes: deque[tuple[BoardState | ChallengeState, tuple[int, int]]] = deque(maxlen=24)
         self._mainline_phase: tuple[int | None, int] | None = None
         self._expanding_since: float | None = None
         self._layout_to_settle: tuple[int | None, frozenset[tuple[int, int]]] | None = None
@@ -189,11 +192,12 @@ class GamepadHollowEvalStep(GamepadOperation):
     def reset_move(self) -> None:
         """保留本局已核对的考察点记录，重新识别下一步。"""
         self._portal_layout = None
-        self._wall_inputs = 0
+        self._direction_inputs = 0
         self._rest_layout = None
         self.before.clear()
         self.before_path = None
         self._before_reward = None
+        self.battle_returned = False
         self._before_resonium_count = None
         self.direction = None
         self.moved_node = None
@@ -539,11 +543,21 @@ class GamepadHollowEvalStep(GamepadOperation):
                     if (self.use_challenge_route and self.moved_node.entry.entry_name == '残破的障碍物'
                             and cells.get(self.direction) == self.before.get(self.direction) == '残破的障碍物'
                             and self.floor == self._before_floor and self.last_screenshot_time - self._last_frame_time >= 1
-                            and self._wall_inputs < self.moved_node.entry.can_visited_times):
-                        self._wall_inputs += 1
+                            and self._direction_inputs < self.moved_node.entry.can_visited_times):
+                        self._direction_inputs += 1
                         self._last_frame_time = self.last_screenshot_time
                         self.ctx.controller.btn_tap(self.KEYS[self.direction])
                         return self.round_retry('等待相邻残破障碍物清除', wait=1)
+                    if (self.use_challenge_route and self.moved_node.entry.entry_name == '呼叫增援'
+                            and self._direction_inputs == 1 and self.last_screenshot_time - self._last_frame_time >= 5
+                            and self.floor == self._before_floor and self.floor is not None
+                            and cells.get(self.direction) == self.before.get(self.direction) == '呼叫增援'
+                            and self._before_reward is not None and self._reward_hud() == self._before_reward
+                            and sum(cells.get(pos) == value for pos, value in self.before.items()) >= 5):
+                        self._direction_inputs += 1
+                        self._last_frame_time = self.last_screenshot_time
+                        self.ctx.controller.btn_tap(self.KEYS[self.direction])
+                        return self.round_retry('仍在增援相邻格，复核一次方向输入', wait=1)
                     return self.round_retry('等待棋盘行列或本格奖励回执', wait=0.7)
             self._record_progress()
             path = self.save_screenshot(prefix='macos_hollow_eval_step')
@@ -562,9 +576,9 @@ class GamepadHollowEvalStep(GamepadOperation):
         cells = _board_cells(board)
         landmarks = tuple(sorted((cell, name) for cell, name in cells.items() if name in self.LANDMARKS))
         resources = self._reward_hud() if landmarks else None
-        route_key: BoardState | None = None
+        route_key: BoardState | ChallengeState | None = None
         tried: set[tuple[int, int]] = set()
-        if landmarks:
+        if landmarks and not self.use_challenge_route:
             route_key = self.floor, hollow.level_info.phase, landmarks, resources
             tried = {heading for state, heading in self._recent_routes if state == route_key}
         phase = self.floor, hollow.level_info.phase
@@ -593,8 +607,22 @@ class GamepadHollowEvalStep(GamepadOperation):
             return self.round_fail('本层已有业绩回执，暂未核实可达的主线出口，已保留本局', data={'screenshot': path})
         else:
             target = hollow.get_next_to_move(board)
+            if (self.use_challenge_route and target is not None and target.entry.entry_name == '零号银行'
+                    and self._recent_routes and landmarks):
+                # 在银行暂离续接时，当前格遮住了银行。走出一格后用地标复核刚离开的格子。
+                (old_floor, old_phase, old_marks, *_), (dx, dy) = self._recent_routes[-1]
+                if ((old_floor, old_phase) == phase
+                        and any(board.nodes[i] is target for i in board.edges.get(board.current_idx, ()))
+                        and neighbor_direction(board.nodes[board.current_idx], target) == (-dx, -dy)
+                        and any(((x + dx, y + dy), name) in old_marks for (x, y), name in landmarks)):
+                    hollow.update_context_after_move(board, target, update_current=False)
+                    target = hollow.get_next_to_move(board)
             neighbor = target.path_first_node if target is not None else None
             if self.use_challenge_route and target is not None:
+                # 拾取支路奖励后可能原路折返。只有前往同类目标时才排除已尝试的方向。
+                if landmarks:
+                    route_key = self.floor, hollow.level_info.phase, landmarks, resources, target.entry.entry_name
+                    tried = {heading for state, heading in self._recent_routes if state == route_key}
                 # 上游可一次点击跨越空白走廊。手柄逐格走时，在同一目标下比较有向路径长度。
                 avoid = set(hollow._get_avoid())
                 if target.path_step_cnt == 1:
@@ -602,6 +630,12 @@ class GamepadHollowEvalStep(GamepadOperation):
                 direct = route_around_loop(board, [target], tried, avoid, exclude_unknown=True)
                 if direct is not None:
                     neighbor = direct[0]
+                elif (self.floor == 3 and target.entry.entry_name == '守门人'
+                      and not tried and neighbor is not None and self._recent_routes):
+                    # 商店旁侵蚀格闪烁时，原路径可能只剩刚走过的退路。先等棋盘重新显现。
+                    dx, dy = self._recent_routes[-1][1]
+                    if neighbor_direction(board.nodes[board.current_idx], neighbor) == (-dx, -dy):
+                        return self.round_retry('等待守门人方向连通', wait=0.7)
             if neighbor is None or not any(board.nodes[idx] is neighbor for idx in board.edges.get(board.current_idx, ())):
                 # 动画结束前原寻路可能只给出虚拟邻格。由单步重试或探索停滞上限收口。
                 self._last_frame_time = self.last_screenshot_time
@@ -620,13 +654,15 @@ class GamepadHollowEvalStep(GamepadOperation):
                         self._mainline_phase = phase
                         self._recent_routes.clear()
                 if bypass is None:
+                    if self.use_challenge_route and self.floor == 3 and target.entry.entry_name == '守门人':
+                        return self.round_retry('复核守门人通路', wait=0.7)
                     path = self.save_screenshot(prefix='macos_hollow_eval_route_loop')
                     return self.round_fail('同一棋盘的原方向已经走过，当前没有可达目标的其他方向', data={'screenshot': path})
                 neighbor, direction, goal = bypass
                 log.info('手柄离开重复路线，%s 朝 %s 移动', self.KEYS[direction], goal.entry.entry_name)
         if self.use_challenge_route and neighbor.entry.entry_name == '失联' and self._recent_routes:
             # 传送点刷新动画可能短暂被识别为失联。沿上一格的实际位移还原坐标，等当前帧自己恢复。
-            (last_floor, last_phase, marks, _), (dx, dy) = self._recent_routes[-1]
+            (last_floor, last_phase, marks, *_), (dx, dy) = self._recent_routes[-1]
             old_pos = direction[0] + dx, direction[1] + dy
             if (last_floor, last_phase) == phase and (old_pos, '传送点') in marks:
                 return self.round_retry('等待传送点动画结束', wait=0.6)
@@ -657,7 +693,7 @@ class GamepadHollowEvalStep(GamepadOperation):
         self.before_board = board
         self._before_floor = self.floor
         self.moved_node = neighbor
-        self._wall_inputs = 1
+        self._direction_inputs = 1
         self.direction = direction
         self._last_frame_time = self.last_screenshot_time
         self.ctx.controller.btn_tap(self.KEYS[direction])
@@ -766,14 +802,23 @@ class GamepadHollowEvalExplore(GamepadOperation):
             if not result.success:
                 return self.round_by_op_result(result)
             self.ctx.controller.resume_input()
+            if self.step.direction is not None:
+                self.step.battle_returned = True
             self._stalled_frames = 0
             return checkpoint if checkpoint is not None else self.round_wait(result.status, wait=0.8)
-        if self.last_screenshot is not None and self.round_by_find_area(
-            self.last_screenshot, '迷失之地-挑战结果', '标题-挑战结果',
-        ).is_success:
+        if self.last_screenshot is not None and (
+            self.round_by_find_area(self.last_screenshot, '迷失之地-挑战结果', '标题-挑战结果').is_success
+            or self.round_by_find_area(self.last_screenshot, '零号空洞-战斗', '手柄-紧凑结果标题').is_success
+        ):
             result = GamepadHollowEvalBattleResult(self.ctx).execute()
             if not result.success:
                 return self.round_by_op_result(result)
+            # 守门人格动画可能暂时识别成其他类型。已确认进入下层后，不再用新棋盘
+            # 复核上一层的方向，也不把未核实的移动记为成功。
+            self.step.reset_move()
+            self.event.handle_init()
+            self.door.handle_init()
+            self._combat_wait_until = None
             self.ctx.withered_domain.update_to_next_level()
             self._stalled_frames = 0
             self._transition_wait_until = time.monotonic() + 30
@@ -792,6 +837,9 @@ class GamepadHollowEvalExplore(GamepadOperation):
             if result.is_fail:
                 return result
             changed = previous_event != self.event._last_action
+            if changed and self.event._last_action and self.event._last_action[0] == '守门人入口':
+                # 同排 A 和进入警告已核实，即使地图分类抖动也给战斗留足加载时间。
+                self._combat_wait_until = time.monotonic() + 30
         else:
             if self._combat_wait_until is not None:
                 remaining = self._combat_wait_until - time.monotonic()

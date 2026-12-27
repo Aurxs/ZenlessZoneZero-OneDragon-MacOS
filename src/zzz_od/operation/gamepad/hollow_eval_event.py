@@ -164,6 +164,8 @@ class GamepadHollowEvalEvent(GamepadOperation):
     @staticmethod
     def _normalized_event_text(text: str) -> str:
         normalized = re.sub(r'[「」『』《》〈〉\s·：:]', '', text)
+        if normalized in ('事件埋伏？', '事件埋伏?'):
+            return '事件埋伏'
         return '事件裂隙' if normalized in ('事件裂隙！', '事件裂隙!') else normalized
 
     @classmethod
@@ -261,9 +263,11 @@ class GamepadHollowEvalEvent(GamepadOperation):
             # 催化回执左右各有一个同名鸣徽，底部仅有一个居中的 A 确定。
             button = words['确定'].max.rect
             if 640 < button.center.x < 720 and button.center.y > 630:
-                heading = ''.join(text for text, m in words.items() if m.max and m.max.center.y < 95)
+                heading = ''.join(text for _, text in sorted(
+                    (item.x, text) for text, matches in words.items() for item in matches if item.center.y < 95
+                ))
                 advanced = '进阶鸣徽' in words and re.fullmatch(
-                    r'已集齐[0-9]+枚同类鸣徽[，,]获得进阶鸣徽[！!]?', heading,
+                    r'已集齐[0-9]+枚同类鸣徽[，,]?获得进阶鸣徽[！!]?', heading,
                 ) is not None
                 for text, matches in words.items():
                     label = re.fullmatch(r'\[([^\]]+)\](.+)', text)
@@ -281,7 +285,8 @@ class GamepadHollowEvalEvent(GamepadOperation):
                     else:
                         continue
                     known = self.ctx.withered_domain.data_service.cate_2_resonium
-                    if not any(r.name == label[2] for r in known.get(label[1], ())):
+                    if not any(self._resonium_name(r.name) == self._resonium_name(label[2])
+                               for r in known.get(label[1], ())):
                         continue
                     prompt = self._card_prompt_center(image, words, button)
                     if (prompt is not None and 0 < button.center.x - prompt.x < 125
@@ -346,6 +351,10 @@ class GamepadHollowEvalEvent(GamepadOperation):
         key = 'south' if target_idx == current_idx else ('dpad_right' if target_idx > current_idx else 'dpad_left')
         return self._tap(key, (title, candidates[current_idx], *candidates))
 
+    @staticmethod
+    def _resonium_name(name: str) -> str:
+        return re.sub(r'[·•・‧\s-]', '', name.strip('「」『』'))
+
     def _resonium_received(self, words: dict[str, MatchResultList]) -> OperationRoundResult:
         """已获得的一至三张鸣徽都要核对名称和同钮 A 确定。"""
         name = self._read('手柄-速刷战利品鸣徽')
@@ -356,6 +365,9 @@ class GamepadHollowEvalEvent(GamepadOperation):
                        if 395 <= item.center.y <= 440 and word.startswith('['))
         if len(cards) <= 1 and len(name[1]) == 1:
             names = tuple(name[1])
+            # 窄框可能把类别的右括号与书名引号合并，改用同一张居中卡的完整标题。
+            if ']' not in names[0] and cards and abs(cards[0][0] - 675) <= 45:
+                names = (cards[0][1],)
         else:
             centers = {2: (470, 875), 3: (265, 675, 1080)}.get(len(cards))
             if centers is None or any(abs(x - center) > 45 for (x, _), center in zip(cards, centers, strict=True)):
@@ -366,7 +378,11 @@ class GamepadHollowEvalEvent(GamepadOperation):
             label = re.fullmatch(r'\[([^\]]+)\](.+)', text)
             if len(names) == 1 and text == '[契合]守华照寂':
                 continue
-            if label is None or not any(r.name == label[2] for r in known.get(label[1], ())):
+            # 上游表中将实机「手锯」写成了「于锯」，兼容两种写法，不改原配置。
+            if text == '[强袭]钢制手锯' and any(r.name == '钢制于锯' for r in known.get('强袭', ())):
+                continue
+            if label is None or not any(self._resonium_name(r.name) == self._resonium_name(label[2])
+                                        for r in known.get(label[1], ())):
                 return self._pending('未核对到原鸣徽表中的战利品')
         button = self.navigation._text_rect(footer[1], '确定')
         if button is not None and has_filled_highlight(footer[0], button, 'yellow'):
@@ -462,7 +478,7 @@ class GamepadHollowEvalEvent(GamepadOperation):
             and matches.max.h <= 39 and (
                 47 <= matches.max.center.y <= 267
                 or (15 <= matches.max.center.y < 47 and (
-                    word.startswith(('「事件」', '『事件』')) or self._normalized_event_text(word) == '石头剪子布高手'
+                    word.startswith(('「事件」', '『事件』')) or self._normalized_event_text(word) in ('石头剪子布高手', '零号银行')
                 ))
             )
         }
@@ -482,6 +498,11 @@ class GamepadHollowEvalEvent(GamepadOperation):
             return ''
         if self._configured_rows(event, words):
             return ''
+        if event.event_name == '零号银行' and any(
+            matches.max is not None and 280 <= matches.max.center.y <= 411
+            and re.sub(r'[\W_]+', '', word) == '嗯呢下次见' for word, matches in words.items()
+        ):
+            return '嗯呢下次见'
         return self._narrative_text(words)
 
     @staticmethod
@@ -505,6 +526,14 @@ class GamepadHollowEvalEvent(GamepadOperation):
         for option in event.options:
             aliases = {self._normalized_event_text(option.ocr_word)}
             expected_description = option.desc
+            if event.event_name == '假面研究者' and option.option_name == '想要催化剂' and '想要催化剂' not in words:
+                aliases.add('帮我催化催化鸣徽')
+                expected_description = '随机催化3枚鸣徽'
+            if event.event_name == '前人藏宝，后人生财' and re.fullmatch(r'拜托[123]号队员', option.option_name):
+                # 高亮行的左引号会读成 r，仅允许完整队员编号和效果相符的选项。
+                aliases.add(option.option_name.replace('拜托', '拜托r'))
+            if event.event_name == '事件埋伏' and option.option_name == '忍了买吧':
+                aliases.update(('忍了，买吧', '忍了,买吧'))
             if event.event_name == '防卫军后勤站' and option.option_name == '热情夸赞他们空手套物资':
                 aliases.update(('热情夸赞他们，空手套物资', '热情夸赞他们,空手套物资'))
                 expected_description = '获得3个随机鸣徽'
@@ -564,6 +593,10 @@ class GamepadHollowEvalEvent(GamepadOperation):
             (option, label, details) for option, label, details in safe
             if self.TIMED_TASK_EXIT in details or any(word in option.option_name for word in ('离开', '不需要', '拒绝'))
         ]
+        if event.event_name == '事件埋伏':
+            # 四项均有代价。仅在上游首项与局内硬币交换效果同排时确认，不兜底到扣血行。
+            safe = [row for row in rows if row[0].option_name == '忍了买吧'
+                    and '花费所有齿轮硬币，获得1枚S级鸣徽' in row[2]]
         if event.event_name == '前人藏宝，后人生财':
             if self.ctx.withered_domain.force_only_boss:
                 if '离开' not in words or '压力值+20' not in words:
@@ -581,6 +614,9 @@ class GamepadHollowEvalEvent(GamepadOperation):
         if event.event_name == '石头剪子布高手':
             # 手势会进入押注，只允许退出。
             leave = [row for row in safe if row[0].option_name == '不玩了']
+            safe = []
+        elif event.event_name == '零号银行':
+            # 离开一行漏识别时不能回退到存款。
             safe = []
         elif event.event_name in ('盗洞客', '事件搏命盗洞客'):
             leave = [row for row in safe if row[0].option_name == '我不喜欢合作']
@@ -747,7 +783,21 @@ class GamepadHollowEvalEvent(GamepadOperation):
             return self._pending('未核对到本次回应的代理人')
         domain = self.ctx.withered_domain
         team = domain.check_agent_list(self.last_screenshot)
-        if team is None or len(team) != 3 or team[0] is None:
+        if team is None or (len(team) == 3 and team[0] is None):
+            # iOS 仪玄眼部与上游战斗头像合成图略有不同。其余槽位必须有头像或明确的 404。
+            slots = list(team) if team is not None else [None, None, None]
+            for index, member in enumerate(slots):
+                if member is not None:
+                    continue
+                area = self.ctx.screen_loader.get_area(self.SCREEN, f'角色-{index + 1}')
+                template = 'hollow_yixuan' if index == 0 else 'hollow_vacant'
+                if area is None or self.ctx.tm.crop_and_match_template(
+                    self.last_screenshot, area.rect, 'ios_gamepad', template, threshold=0.92,
+                ).max is None:
+                    return self._pending('未核对到当前队伍位置')
+            slots[0] = AgentEnum.YIXUAN.value
+            team = domain.agent_list = slots
+        if len(team) != 3 or team[0] is None:
             return self._pending('未核对到当前队伍位置')
         target = CallForSupport(self.ctx)._should_call_backup(team, agents[0])
         if target is None:
