@@ -47,6 +47,25 @@ class GamepadLostVoidBackToWorld(GamepadOperation):
         if self.round_by_find_area(self.last_screenshot,'大世界-普通','快捷手册').is_success:
             self.save_screenshot(prefix='macos_lost_void_returned_world')
             return self.round_success('已返回游戏主界面')
+        if (self._from_team or '矩阵编队' in self._sent) and '确认退出编队' not in self._sent:
+            self.navigation.last_screenshot = self.last_screenshot
+            prompt = self.navigation._read_area('零号空洞-入口', '手柄-速刷续接弹窗')
+            if prompt and '是否确认退出主战、协战代理人编队' in ''.join(prompt[1]).replace(' ', ''):
+                image, words = prompt
+                if ('取消' in words and '确认' in words and len(words['确认']) == 1
+                        and has_filled_highlight(image, words['确认'].max.rect, 'yellow')
+                        and self.round_by_find_area(self.last_screenshot, '零号空洞-入口', '手柄-速刷续接按键').is_success):
+                    self.ctx.controller.btn_tap('south')
+                    self._sent['确认退出编队'] = 1
+                    self._from_team = False
+                return self.round_retry('等待矩阵编队退出确认', wait=1)
+        if self._from_team and self.check_and_update_current_screen(
+            self.last_screenshot, screen_name_list=['迷失之地-矩阵行动-编队选择'],
+        ):
+            self._from_team = False
+            self._sent['矩阵编队'] = 1
+            self.ctx.controller.btn_tap('east')
+            return self.round_retry('等待矩阵行动详情', wait=1)
         if self._from_team and all(self.round_by_find_area(
                 self.last_screenshot, '实战模拟室', name,
         ).is_success for name in ('手柄-出战', '手柄-预备编队')):
@@ -70,9 +89,9 @@ class GamepadLostVoidBackToWorld(GamepadOperation):
             for word in ('全新放送','累计登录7天')) and all(nav._text_rect(event_keys[1],word) is not None
             for word in ('B','返回')))
         page='全新放送' if is_event else self.check_and_update_current_screen(self.last_screenshot,screen_name_list=[
-            '迷失之地-入口-周期','迷失之地-入口-常规','迷失之地-战线肃清','迷失之地-特遣调查',
+            '迷失之地-入口-周期','迷失之地-入口-常规','迷失之地-战线肃清','迷失之地-特遣调查','迷失之地-矩阵行动',
         ])
-        if page in ('迷失之地-战线肃清', '迷失之地-特遣调查'):
+        if page in ('迷失之地-战线肃清', '迷失之地-特遣调查', '迷失之地-矩阵行动'):
             page='副本详情'
         elif page in ('迷失之地-入口-周期','迷失之地-入口-常规'):
             page='迷失之地入口'
@@ -435,6 +454,14 @@ class GamepadLostVoidChooseMission(GamepadOperation):
                 self.save_screenshot(prefix='macos_lost_void_mission')
                 return self.round_success(name)
             return self.round_retry('等待指定副本详情', wait=1)
+        if self.mission_name == '矩阵行动':
+            # 周期入口是单独的前往挑战按钮，没有常规副本的整卡焦点。
+            if not all(self.round_by_find_area(self.last_screenshot, '迷失之地-入口-周期', key).is_success
+                       for key in ('按钮-周期', '区域-矩阵行动', '按钮-前往挑战', '手柄-前往挑战焦点')):
+                return self.round_retry('等待周期矩阵行动与前往挑战焦点', wait=1)
+            self.ctx.controller.btn_tap('south')
+            self._requested = True
+            return self.round_retry('等待矩阵行动详情', wait=1)
         area = nav._read_area('迷失之地-入口', '手柄-入口内容')
         if area is None:
             return self.round_retry('等待副本卡片', wait=1)
@@ -713,3 +740,64 @@ class GamepadLostVoidPrepareTeam(GamepadOperation):
             self.ctx.controller.btn_tap('start')
             self._next = True
         return self.round_retry('等待迷失之地出战页', wait=1)
+
+
+class GamepadMatrixTeamEntry(GamepadOperation):
+    """由本周期的矩阵行动详情进入专属编队，不发送出战。"""
+
+    def __init__(self, ctx: ZContext) -> None:
+        super().__init__(ctx, op_name='手柄矩阵行动编队入口', timeout_seconds=90)
+        self._sent: bool = False
+
+    def handle_init(self) -> None:
+        self._sent = False
+
+    @operation_node(name='打开矩阵行动详情', is_start_node=True, screenshot_before_round=False)
+    def open_detail(self) -> OperationRoundResult:
+        return self.round_by_op_result(GamepadLostVoidChooseMission(self.ctx, '矩阵行动').execute())
+
+    @node_from(from_name='打开矩阵行动详情')
+    @operation_node(name='进入矩阵编队', node_max_retry_times=6)
+    def enter_team(self) -> OperationRoundResult:
+        if self._sent:
+            if self.check_and_update_current_screen(
+                self.last_screenshot, screen_name_list=['迷失之地-矩阵行动-编队选择'],
+            ):
+                return self.round_success('已确认矩阵编队')
+            return self.round_retry('等待矩阵行动编队', wait=1)
+        if all(self.round_by_find_area(self.last_screenshot, '迷失之地-矩阵行动', key).is_success
+               for key in ('标题-矩阵行动', '手柄-特供物资', '手柄-探索任务', '下一步')):
+            self.ctx.controller.btn_tap('start')
+            self._sent = True
+        return self.round_retry('等待矩阵编队入口', wait=1)
+
+
+class GamepadMatrixPresetTab(GamepadOperation):
+    """核对矩阵主战与协战编队区域后切到预备编队。"""
+
+    def __init__(self, ctx: ZContext) -> None:
+        super().__init__(ctx, op_name='手柄矩阵预备编队', timeout_seconds=25)
+        self._sent: bool = False
+        self.navigation: GamepadTransportByCompendium = GamepadTransportByCompendium(ctx, '作战', '周期征讨')
+
+    def handle_init(self) -> None:
+        self._sent = False
+
+    @operation_node(name='核对矩阵编队标签', is_start_node=True, node_max_retry_times=6)
+    def select_tab(self) -> OperationRoundResult:
+        screen = '迷失之地-矩阵行动-编队选择'
+        if not self.check_and_update_current_screen(self.last_screenshot, screen_name_list=[screen]):
+            return self.round_retry('等待矩阵编队画面', wait=1)
+        self.navigation.last_screenshot = self.last_screenshot
+        area = self.navigation._read_area(screen, '手柄-编队标签')
+        if area:
+            image, words = area
+            focused = [name for name in ('自由编队', '预备编队')
+                       if (rect := self.navigation._text_rect(words, name)) is not None
+                       and has_filled_highlight(image, rect, 'yellow')]
+            if focused == ['预备编队']:
+                return self.round_success('预备编队已加载')
+            if focused == ['自由编队'] and 'RB' in words and not self._sent:
+                self.ctx.controller.btn_tap('right_shoulder')
+                self._sent = True
+        return self.round_retry('等待唯一预备编队标签', wait=1)

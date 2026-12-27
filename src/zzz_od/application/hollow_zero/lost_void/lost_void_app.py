@@ -255,6 +255,10 @@ class LostVoidApp(ZApplication):
     @node_from(from_name='识别悬赏委托完成进度', status=STATUS_AGAIN_MATRIX)
     @operation_node(name='矩阵行动-前往入口')
     def matrix_goto_entry(self) -> OperationRoundResult:
+        if sys.platform == 'darwin':
+            from zzz_od.operation.gamepad.lost_void import GamepadMatrixTeamEntry
+
+            return self.round_by_op_result(GamepadMatrixTeamEntry(self.ctx).execute())
         # 排除因为ocr太慢导致的错误信息
         error = self.round_by_find_and_click_area(self.last_screenshot, '迷失之地-矩阵行动-编队选择', '确认', success_wait=1)
         if error.is_success:
@@ -270,6 +274,10 @@ class LostVoidApp(ZApplication):
     def matrix_click_preset_team(self) -> OperationRoundResult:
         if self.ctx.lost_void.challenge_config.manually_choose_agent:
             return self.round_success('手动选取角色')
+        if sys.platform == 'darwin':
+            from zzz_od.operation.gamepad.lost_void import GamepadMatrixPresetTab
+
+            return self.round_by_op_result(GamepadMatrixPresetTab(self.ctx).execute())
         area = self.ctx.screen_loader.get_area('迷失之地-矩阵行动-编队选择', '预备编队')
         if area is not None:
             part = cv2_utils.crop_image_only(self.last_screenshot, area.rect)

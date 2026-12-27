@@ -1,0 +1,29 @@
+screen_id: lost_void_entry_matrix_action
+area_patches:
+  按钮-街区:
+    goto_list: null
+    id_mark: null
+  菜单-返回:
+    id_mark: null
+    goto_list: null
+added_areas:
+- area_name: 手柄-特供物资
+  area_type: text
+  id_mark: true
+  pc_rect:
+  - 965
+  - 625
+  - 1200
+  - 684
+  text: 特供物资
+  lcs_percent: 0.9
+- area_name: 手柄-探索任务
+  area_type: text
+  id_mark: true
+  pc_rect:
+  - 1360
+  - 994
+  - 1536
+  - 1066
+  text: 探索任务
+  lcs_percent: 0.9

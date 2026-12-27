@@ -1,0 +1,29 @@
+screen_id: matrix_action_team_select
+added_areas:
+- area_name: 手柄-主战编队
+  area_type: text
+  id_mark: true
+  pc_rect:
+  - 739
+  - 105
+  - 943
+  - 174
+  text: 主战编队
+  lcs_percent: 0.75
+- area_name: 手柄-协战代理人
+  area_type: text
+  id_mark: true
+  pc_rect:
+  - 737
+  - 300
+  - 966
+  - 368
+  text: 协战代理人
+  lcs_percent: 0.8
+- area_name: 手柄-编队标签
+  area_type: none
+  pc_rect:
+  - 145
+  - 6
+  - 710
+  - 95
