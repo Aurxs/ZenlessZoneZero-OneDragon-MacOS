@@ -87,7 +87,7 @@ if not getattr(sys, 'frozen', False):
     import winreg
     import yaml
     import zipfile
-    from AppKit import NSData, NSPasteboard, NSPasteboardItem, NSPasteboardTypeString
+    from AppKit import NSData, NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSWorkspace
     from PIL import Image, ImageDraw, ImageFont
     from PySide6 import QtCore
     from PySide6.QtCore import QAbstractAnimation, QAbstractListModel, QByteArray, QEasingCurve, QEvent, QEventLoop, QMimeData, QModelIndex, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, QRegularExpression, QRunnable, QSize, QStandardPaths, QThread, QThreadPool, QTimer, QUrl, Qt, Signal
@@ -103,7 +103,7 @@ if not getattr(sys, 'frozen', False):
     from colorama import Fore, Style, init
     from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
     from contextlib import contextmanager, suppress
-    from copy import deepcopy
+    from copy import copy, deepcopy
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import padding
     from ctypes import wintypes
