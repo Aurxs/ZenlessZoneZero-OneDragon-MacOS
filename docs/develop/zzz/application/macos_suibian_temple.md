@@ -15,3 +15,7 @@
 - 新增 4 个关键状态检查分段通过，覆盖配置保护、领取/弹窗防重复、陌生奖励拒绝、进行中无输入、续开后态；原应用能力入口新增 1 项检查通过，相关 Ruff 通过。未运行全量测试。
 
 测试仓 `screens/随便观/ios_hosting_{completed,reward,before_start,running,entry_running}.webp` 与 `ios_hosting_ocr.json` 保存画面/OCR。生产日志和独立运行结果在本机忽略目录 `.debug/macos/temple_acceptance_live.log`、`temple_first_acceptance.json`、`temple_in_progress_acceptance_v3.json`；这些本机证据不要求其他 checkout 存在。
+
+## 2026-12-27 自动托管恢复
+
+本次仅保留自动托管。未托管入口按 X 进入经营方针，收到新的经营日志画面且明确显示开始托管后再按 X。实机领取到期收益后分段核对上述流程，恢复后显示剩余 19 时 59 分并自动返回街区。未提前停止托管，未购买、开工、上架或提交订单。手动经营和购买配置沿用原拦截逻辑。

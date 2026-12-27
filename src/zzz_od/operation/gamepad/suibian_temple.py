@@ -58,6 +58,7 @@ class GamepadTempleAutoManage(_GamepadRewardOperation):
 
     def __init__(self, ctx: ZContext) -> None:
         super().__init__(ctx, op_name='手柄随便观自动托管', timeout_seconds=150)
+        self._panel_sent: bool = False
         self._claim_sent: bool = False
         self._start_sent: bool = False
         self._confirm_signature: tuple[str, ...] | None = None
@@ -93,6 +94,12 @@ class GamepadTempleAutoManage(_GamepadRewardOperation):
         if '邻里街坊' in text and '自动托管中' in text and '可关闭自动托管进行手动操作' in text:
             self._save_evidence('temple_in_progress')
             return self.round_success('托管进行中，保留至完成后领取', data={'claimed': False, 'pending_completion': True})
+        if not panel and {'经营方针', '派驻邦布', '经营', '游历', '邻里街坊'} <= words.keys():
+            if not self._panel_sent:
+                self.ctx.controller.btn_tap('west')
+                self._panel_sent = True
+                self._last_input_frame = self.last_screenshot_time
+            return self.round_retry('等待经营日志', wait=1)
         if panel:
             self._confirm_signature = None
             self._unknown = 0
