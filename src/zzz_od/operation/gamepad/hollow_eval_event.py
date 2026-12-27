@@ -13,6 +13,7 @@ from zzz_od.game_data.agent import AgentEnum
 from zzz_od.hollow_zero.event.call_for_support import CallForSupport
 from zzz_od.hollow_zero.event.normal_event_handler import is_hp_loss_option
 from zzz_od.hollow_zero.event.resonium_utils import choose_resonium_by_priority
+from zzz_od.hollow_zero.game_data.hollow_zero_resonium import Resonium
 from zzz_od.operation.gamepad.focus import has_filled_highlight, highlight_mask
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
 from zzz_od.operation.gamepad.transport_by_compendium import (
@@ -231,17 +232,52 @@ class GamepadHollowEvalEvent(GamepadOperation):
         if area is None:
             return None
         image, words = area
+        if '清除' in words and any('CORRUPTION' in text.upper() for text in words):
+            choices = [m for m in words['清除'] if 560 <= m.center.y <= 620
+                       and has_filled_highlight(image, m.rect, 'yellow')]
+            if len(choices) != 1:
+                return self._pending('等待侵蚀卡片唯一清除焦点')
+            button = choices[0]
+            prompt = self._card_prompt_center(image, words, button.rect)
+            if (prompt is None or abs(button.center.y - prompt.y) > 20 or not 0 < button.x - prompt.x < 95):
+                return self._pending('等待清除同排 A')
+            return self._tap('south', ('清除侵蚀', str(len(words['清除'])), str(button.center.x // 100)))
+        supplies = ('回复生命值', '获得齿轮硬币', '降低压力值')
+        if all(label in words and len(words[label]) == 1 for label in supplies):
+            buttons = [words[label].max.rect for label in supplies]
+            if not all(630 < b.center.y < 700 for b in buttons):
+                return self._pending('等待及时补给底栏')
+            focus = [i for i, b in enumerate(buttons) if has_filled_highlight(image, b, 'yellow')]
+            if len(focus) != 1:
+                return self._pending('等待及时补给唯一焦点')
+            current = buttons[focus[0]]
+            prompt = self._card_prompt_center(image, words, current)
+            if prompt is None or abs(prompt.y - current.center.y) > 22 or not 0 < current.x1 - prompt.x < 70:
+                return self._pending('等待及时补给同排 A')
+            key = 'south' if focus[0] == 2 else ('dpad_right' if current.center.x < buttons[2].center.x else 'dpad_left')
+            return self._tap(key, ('及时补给', supplies[focus[0]]))
         if '确定' in words and len(words['确定']) == 1:
             # 催化回执左右各有一个同名鸣徽，底部仅有一个居中的 A 确定。
             button = words['确定'].max.rect
             if 640 < button.center.x < 720 and button.center.y > 630:
+                heading = ''.join(text for text, m in words.items() if m.max and m.max.center.y < 95)
+                advanced = '进阶鸣徽' in words and re.fullmatch(
+                    r'已集齐[0-9]+枚同类鸣徽[，,]获得进阶鸣徽[！!]?', heading,
+                ) is not None
                 for text, matches in words.items():
                     label = re.fullmatch(r'\[([^\]]+)\](.+)', text)
-                    if label is None or len(matches) != 2:
+                    if label is None:
                         continue
-                    left, right = sorted((m.center for m in matches), key=lambda point: point.x)
-                    if not (370 < left.x < 475 and 875 < right.x < 990
-                            and 370 < left.y < 425 and abs(left.y - right.y) < 12):
+                    if advanced and len(matches) == 1:
+                        center = matches.max.center
+                        if not (620 < center.x < 725 and 360 < center.y < 430):
+                            continue
+                    elif not advanced and len(matches) == 2:
+                        left, right = sorted((m.center for m in matches), key=lambda point: point.x)
+                        if not (370 < left.x < 475 and 875 < right.x < 990
+                                and 370 < left.y < 425 and abs(left.y - right.y) < 12):
+                            continue
+                    else:
                         continue
                     known = self.ctx.withered_domain.data_service.cate_2_resonium
                     if not any(r.name == label[2] for r in known.get(label[1], ())):
@@ -249,7 +285,7 @@ class GamepadHollowEvalEvent(GamepadOperation):
                     prompt = self._card_prompt_center(image, words, button)
                     if (prompt is not None and 0 < button.center.x - prompt.x < 125
                             and abs(button.center.y - prompt.y) < 20 and has_filled_highlight(image, button, 'yellow')):
-                        return self._tap('south', ('鸣徽催化完成', text))
+                        return self._tap('south', ('进阶鸣徽' if advanced else '鸣徽催化完成', text))
         if '获得战利品' in words:
             return self._resonium_received()
         title = next((word for word, matches in words.items() if matches.max is not None
@@ -292,13 +328,16 @@ class GamepadHollowEvalEvent(GamepadOperation):
         parsed = []
         for name in candidates:
             category, label = name[1:].split(']', 1)
+            if category == "助战" and any("助战邦布" in word for word in words):
+                category = "邦布"
             resonium = self.ctx.withered_domain.data_service.match_resonium_by_ocr(category, label.strip())
             if resonium is None:
                 if priorities:
                     return self._pending('无法按原优先级匹配当前鸣徽')
                 parsed.clear()
                 break
-            parsed.append(resonium)
+            # 上游优先级函数用整条“分类 名称”比对 name，手柄端转换副本，保留原词库。
+            parsed.append(Resonium(resonium.category, f'{resonium.category} {resonium.name}', resonium.level))
 
         order = choose_resonium_by_priority(parsed, priorities) if parsed else []
         target_idx = order[0] if order else selected[0]
@@ -470,8 +509,13 @@ class GamepadHollowEvalEvent(GamepadOperation):
                 if matches.max is not None and abs(matches.max.x - name.x) <= 35
                 and 10 <= matches.max.center.y - name.center.y <= 40
             )
+            if (event.event_name == '假面研究者' and option.option_name == '恢复身体'
+                    and '随机一名角色回复30%生命值' in descriptions):
+                expected_description = '随机一名角色回复30%生命值'
             if expected_description is None or self._normalized_event_text(expected_description) in descriptions:
-                rows.append((option, label, descriptions))
+                # 原事件表可能两次列出同名选项，同一屏幕行只计一次。
+                if not any(existing == label for _, existing, _ in rows):
+                    rows.append((option, label, descriptions))
         return rows
 
     def _choose_configured_list_row(
@@ -495,6 +539,13 @@ class GamepadHollowEvalEvent(GamepadOperation):
             (option, label, details) for option, label, details in safe
             if self.TIMED_TASK_EXIT in details or any(word in option.option_name for word in ('离开', '不需要', '拒绝'))
         ]
+        if event.event_name == '救助伤员':
+            if self.ctx.withered_domain.force_only_boss:
+                return self._choose_right_row(event.event_name, '离开', frame, words)
+            # 普通挑战遵循原事件顺序，仅接受已识别为局内压力的两档交换。
+            costs = {'救助伤势最重的人': '承受100压力值，换取1枚S级[空洞]鸣徽',
+                     '救助伤势比较轻的人': '承受50压力值，换取1枚A级[空洞]鸣徽'}
+            safe = [row for row in rows if costs.get(row[1]) in row[2]]
         if event.event_name == '石头剪子布高手':
             # 手势会进入押注，只允许退出。
             leave = [row for row in safe if row[0].option_name == '不玩了']
@@ -502,6 +553,25 @@ class GamepadHollowEvalEvent(GamepadOperation):
         elif event.event_name in ('盗洞客', '事件搏命盗洞客'):
             leave = [row for row in safe if row[0].option_name == '我不喜欢合作']
             safe = [row for row in safe if row[0].option_name != '玩石头剪子布']
+        if event.event_name == '异化检疫门':
+            area = self._read_event_panel()
+            if area is None:
+                return self._pending('等待检疫门选项')
+            available = []
+            for option, label, details in safe:
+                item = words[label].max
+                if item is None:
+                    continue
+                # 灰字行会被方向键跳过。只在已选中或白色文字足够时接受。
+                crop = area[0][item.y:item.y + item.h, item.x:item.x + item.w]
+                if label in focused or (crop.size and cv2.countNonZero(cv2.inRange(
+                    crop, (185, 185, 185), (255, 255, 255),
+                )) >= 45):
+                    available.append((option, label, details))
+            safe = available
+            back = words.get('暂时离开')
+            if not focused and back and back.max and frame.y1 < back.max.center.y < frame.y2:
+                focused.append('暂时离开')
         choices = leave or safe
         if not choices:
             return self._pending('没有核实到原速刷配置中的事件选项')
@@ -510,7 +580,8 @@ class GamepadHollowEvalEvent(GamepadOperation):
         if target is None or not frame.x1 < target.center.x < frame.x2:
             return self._pending('等待目标选项与焦点同列')
         if len(focused) == 1:
-            return self._choose_right_row(event.event_name, label, frame, words, focused[0])
+            remaining = next((word for word in words if re.fullmatch(r'还可选择[12]次', word)), '')
+            return self._choose_right_row(event.event_name, label, frame, words, focused[0] + remaining)
         if not focused and leave and not frame.y1 <= target.center.y <= frame.y2:
             # 原选项说明可能随局变化。此时只移焦，随后仍须完整核对离开项才确认。
             row = f'焦点行{round(frame.center.y / 45)}'
@@ -602,6 +673,14 @@ class GamepadHollowEvalEvent(GamepadOperation):
         """读取局内队伍和回应代理人，用原规则选择接应与位置。"""
         frame = self._focused_right_row(image, words, _yellow_rectangles(image, (530, 680), (69, 150)))
         if frame is None:
+            waiting = '等待代理人的回应' in words and any('相对稳定的空洞入口' in word for word in words)
+            unavailable = any('没有正在待命中的代理人' in word for word in words)
+            supply = any('不知是谁留下的补给品' in word for word in words)
+            if ((waiting or unavailable or supply)
+                    and not _yellow_rectangles(image, (440, 740), (56, 150))
+                    and self.round_by_find_area(self.last_screenshot, self.SCREEN, '手柄-速刷继续提示').is_success):
+                stage = '发现补给品' if supply else ('等待代理人的回应' if waiting else '没有待命代理人')
+                return self._advance_inline((self.SUPPORT, stage))
             return self._pending('等待增援选项与同排 A 提示')
         if '选择所需的物资' in words:
             return self._choose_support_reward(frame, words)
@@ -779,12 +858,39 @@ class GamepadHollowEvalEvent(GamepadOperation):
             return self.round_success('零号空洞交互已关闭')
         return self._pending('未确认可处理的零号空洞交互')
 
+    def _guardian(self) -> OperationRoundResult | None:
+        """守门人入口在棋盘格旁，A 提示与警告同框后才进入。"""
+        panel = self._read_event_panel()
+        if panel is None:
+            return None
+        image, words = panel
+        for text, matches in words.items():
+            if self._normalized_event_text(text) not in ('进入守门人战斗', '进入危险目标战斗') or len(matches) != 1:
+                continue
+            title = matches.max
+            final = self._normalized_event_text(text) == '进入危险目标战斗'
+            if final and self.ctx.withered_domain.force_only_boss:
+                return self._pending('速刷未确认退出条件，不进入最终挑战')
+            warning = words.get('完成本次探索最终挑战' if final else '进入后无法返回')
+            if not warning or len(warning) != 1 or abs(warning.max.x - title.x) > 28 or not (
+                16 <= warning.max.center.y - title.center.y <= 48
+            ):
+                return self._pending('等待守门人战斗提示')
+            if not has_filled_highlight(image, title.rect, 'yellow'):
+                return self._pending('等待守门人战斗高亮')
+            y = (title.center.y + warning.max.center.y) // 2
+            prompt = image[max(0, y - 34):y + 34, max(0, title.x - 162):max(0, title.x - 78)]
+            if not prompt.size or self.ctx.tm.match_template(prompt, 'ios_gamepad', 'dialog_a', threshold=0.72).max is None:
+                return self._pending('等待守门人战斗同排 A')
+            return self._tap('south', ('守门人入口', text))
+        return None
+
     def try_respond(self) -> OperationRoundResult | None:
         """外层走格可在当前帧优先处理确切事件。"""
         result = self._resonium()
         if result is not None:
             return result
-        result = self._right_event()
+        result = self._guardian() or self._right_event()
         if result is not None:
             return result
         result = self._notice() or self._plugin_reward() or self._lost_property_card()

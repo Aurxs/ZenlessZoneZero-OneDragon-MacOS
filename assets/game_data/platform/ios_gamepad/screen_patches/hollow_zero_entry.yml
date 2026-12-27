@@ -178,3 +178,31 @@ added_areas:
   - 602
   - 145
   - 646
+- area_name: 手柄-枯萎难度列表
+  area_type: none
+  pc_rect:
+  - 1090
+  - 151
+  - 1880
+  - 950
+- area_name: 手柄-巨厦遗骸焦点
+  area_type: none
+  pc_rect:
+  - 1160
+  - 476
+  - 1244
+  - 540
+- area_name: 手柄-枯败花圃焦点
+  area_type: none
+  pc_rect:
+  - 892
+  - 343
+  - 979
+  - 414
+- area_name: 手柄-枯萎通关标题
+  area_type: none
+  pc_rect:
+  - 40
+  - 14
+  - 650
+  - 106

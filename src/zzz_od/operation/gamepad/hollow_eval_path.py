@@ -47,6 +47,7 @@ def _road_distances(
 
 def route_around_loop(
     board: HollowZeroMap, goals: list[HollowZeroMapNode], tried: set[tuple[int, int]], avoid: set[str],
+    *, exclude_unknown: bool = False,
 ) -> tuple[HollowZeroMapNode, tuple[int, int], HollowZeroMapNode] | None:
     """只选实际通向目标且从当前状态没走过的相邻方向。"""
     start = board.current_idx
@@ -63,10 +64,21 @@ def route_around_loop(
 
     goal_indexes = [board.nodes.index(goal) for goal in goals if goal in board.nodes]
     hazards = {i for i, node in enumerate(board.nodes) if node.entry.entry_name in avoid}
+    # 大块空洞也可能被识别为未知格，普通手柄路线不能从其中心跨行。
+    closed = {start}
+    if exclude_unknown:
+        closed.update(i for i, node in enumerate(board.nodes) if node.entry.entry_name == '未知')
+    gates = {i for i, node in enumerate(board.nodes)
+             if exclude_unknown and node.entry.entry_name.startswith('门扉禁闭')}
     for goal in goal_indexes:
         if goal == start:
             continue
-        for blocked in ((hazards - {goal}) | {start}, {start}):
+        # 有开放通路时不把门扉作为捷径，唯一通路仍由后续开门操作核对。
+        barriers = gates - {goal}
+        blocked_sets = [(hazards - {goal}) | closed | barriers, closed | barriers]
+        if barriers:
+            blocked_sets.append(closed)
+        for blocked in blocked_sets:
             distances = _road_distances(board, goal, blocked)
             reachable = candidates.keys() & distances.keys()
             if reachable:

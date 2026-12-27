@@ -118,6 +118,8 @@ class GamepadHollowEvalBattle(GamepadOperation):
             return True
         nav = self.navigation
         nav.last_screenshot = self.last_screenshot
+        if completed_mission(nav):
+            return True
         bag = nav._read_area('零号空洞-事件', '手柄-走格背包')
         floor = nav._read_area('零号空洞-事件', '手柄-走格层数')
         return bool(bag and '背包' in bag[1] and floor and nav._text_rect(floor[1], '当前层数'))
@@ -144,3 +146,20 @@ class GamepadHollowEvalBattleResult(GamepadLostVoidBattleResult):
     def __init__(self, ctx: ZContext) -> None:
         super().__init__(ctx, mid_result_only=True)
         self.op_name = '手柄确认零号空洞道中战斗'
+
+
+def completed_mission(nav: GamepadTransportByCompendium) -> str | None:
+    """普通通关需完整英文胜利标志、进度和 B 完成，不能把终止或道中胜利计入。"""
+    screen = '零号空洞-入口'
+    title = nav._read_area(screen, '手柄-枯萎通关标题')
+    if not title:
+        return None
+    text = ''.join(''.join(word.split()) for word in title[1]).replace('廈', '厦')
+    if not text.endswith('MISSIONCOMPLETE'):
+        return None
+    progress = nav._read_area(screen, '手柄-速刷结算进度')
+    footer = nav._read_area(screen, '手柄-速刷完成按键')
+    if (progress and {'执照等级', '空洞层数'} <= progress[1].keys() and footer
+            and ('B完成' in footer[1] or {'B', '完成'} <= footer[1].keys())):
+        return text.removesuffix('MISSIONCOMPLETE').replace('·', '-')
+    return None

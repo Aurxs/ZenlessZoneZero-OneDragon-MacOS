@@ -1,3 +1,4 @@
+import sys
 import time
 from typing import ClassVar
 
@@ -88,8 +89,59 @@ class WitheredDomainApp(ZApplication):
             self.mission_name = mission_name
             self.mission_type_name = mission_name
 
+    def _run_gamepad(self) -> OperationRoundResult:
+        """核对本应用的次数和关卡，只有最终结算并退出后才登记。"""
+        from zzz_od.operation.gamepad.withered_domain import (
+            GamepadWitheredDeploy,
+            GamepadWitheredExplore,
+            GamepadWitheredExtraExit,
+            GamepadWitheredFinish,
+        )
+
+        record = self.run_record
+        if record.is_finished_by_day() or record.is_finished_by_week():
+            return self.round_success(self.STATUS_TIMES_FINISHED)
+        entered = GamepadWitheredDeploy(self.ctx, self.mission_name).execute()
+        if not entered.success:
+            return self.round_by_op_result(entered)
+        if entered.data != self.mission_name:
+            return self.round_fail('枯萎之都出战关卡未确认')
+        self.ctx.withered_domain.init_before_hollow_start(self.mission_type_name, self.mission_name)
+        runner = self._create_runner()
+        explore = GamepadWitheredExplore(self.ctx, runner)
+        result = explore.execute()
+        if not result.success:
+            return self.round_by_op_result(result)
+        if result.status == explore.step.STATUS_READY_TO_LEAVE and isinstance(result.data, dict):
+            exit_op = GamepadWitheredExtraExit(self.ctx, runner, result.data)
+            receipt = exit_op.execute()
+            if not receipt.success:
+                return self.round_by_op_result(receipt)
+            if receipt.status != exit_op.STATUS_RETURNED or not isinstance(receipt.data, dict):
+                return self.round_fail('额外任务未确认退出')
+            if not receipt.data.get('settlement_screenshot') or not receipt.data.get('screenshot'):
+                return self.round_fail('额外任务缺少结算或返回凭证')
+        elif result.status == '枯萎之都通关结算' and result.data == self.mission_name:
+            receipt = GamepadWitheredFinish(self.ctx, self.mission_name).execute()
+            if not receipt.success:
+                return self.round_by_op_result(receipt)
+            if (receipt.status != '枯萎之都通关并返回街区' or not isinstance(receipt.data, dict)
+                    or receipt.data.get('mission') != self.mission_name or not receipt.data.get('settlement')
+                    or type(receipt.data.get('denny')) is not bool):
+                return self.round_fail('普通通关凭证不完整')
+            record.period_reward_complete = not receipt.data['denny']
+            record.add_times()
+        else:
+            return self.round_fail('枯萎之都通关及返回街区尚未核实')
+        record.add_daily_times()
+        if record.is_finished_by_day() or record.is_finished_by_week():
+            return self.round_success(self.STATUS_TIMES_FINISHED, data=receipt.data)
+        return self.round_wait('已核对本局结算，按原计划继续', wait=1)
+
     @operation_node(name='初始画面识别', is_start_node=True)
     def check_first_screen(self) -> OperationRoundResult:
+        if sys.platform == 'darwin':
+            return self._run_gamepad()
         event_name = hollow_event_utils.check_screen(self.ctx, self.last_screenshot, set())
         # 特殊兼容：已在副本内，接力运行（层信息忽略）
         if (event_name is not None
