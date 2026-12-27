@@ -53,3 +53,10 @@ screen:
     - 27
     - 1838
     - 78
+  - area_name: 手册-短余额当前电量
+    area_type: none
+    pc_rect:
+    - 1328
+    - 47
+    - 1460
+    - 87

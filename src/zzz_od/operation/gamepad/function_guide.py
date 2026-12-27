@@ -87,7 +87,10 @@ class GamepadOpenFunction(_GamepadRewardOperation):
             return None
         if not {'选择', '返回'}.issubset(left_hints):
             right_hints = self.ctx.ocr.crop_and_run_ocr(screenshot, footer_right)
-            if not {'选择', '返回'}.issubset(right_hints):
+            actions = ''.join(''.join(right_hints).split())
+            if not {'选择', '返回'}.issubset(right_hints) and actions not in (
+                'A选择B返回', 'A选择返回', '选择B返回',
+            ):
                 return None
         return screenshot[cards.y1:cards.y2, cards.x1:cards.x2], words
 

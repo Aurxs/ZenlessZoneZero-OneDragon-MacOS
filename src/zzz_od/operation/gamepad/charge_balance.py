@@ -68,6 +68,11 @@ class GamepadReadChargeBalances(_GamepadRewardOperation):
         energy = self._energy('手册')
         reserve = self._text('手册-储蓄电量')
         batteries = self._text('手册-以太电池')
+        # 储蓄两位、电池一位时顶栏右移，原区域会截断分母。复读完整值，不能猜补 240。
+        if energy is None and len(reserve) == 2 and len(batteries) == 1:
+            match = re.fullmatch(r'([0-9]{3,4})/240', self._text('手册-短余额当前电量') or '')
+            if match:
+                energy = int(match[1])
         if (energy is None or not re.fullmatch(r'[0-9]{1,4}', reserve)
                 or not re.fullmatch(r'[0-9]{1,3}', batteries) or int(reserve) > 2400):
             return None
