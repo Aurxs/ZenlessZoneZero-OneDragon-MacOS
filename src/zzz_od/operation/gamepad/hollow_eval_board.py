@@ -310,6 +310,20 @@ class GamepadHollowEvalStep(GamepadOperation):
             return False
         return rewarded and board_moved_one_tile(self.before, cells, self.direction, reward_confirmed=True)
 
+    def _wall_revealed(self, board: HollowZeroMap, cells: dict[tuple[int, int], str]) -> bool:
+        """破墙只触发重新寻路。除原有空格和插件外，核对新露出的相邻可通行格。"""
+        if self.direction is None or board.current_idx is None:
+            return False
+        name = cells.get(self.direction)
+        if name in ('空白未通行', '插件获取'):
+            return True
+        if not name or name in ('未知', '残破的障碍物', '顽固的障碍物'):
+            return False
+        current = board.nodes[board.current_idx]
+        return any(node.entry.entry_name == name and node.entry.can_go and node.confidence >= .85
+                   and neighbor_direction(current, node) == self.direction
+                   for node in (board.nodes[idx] for idx in board.edges.get(board.current_idx, ())))
+
     def _entered_rest_area(self, cells: dict[tuple[int, int], str]) -> bool:
         """压力过载可转到同层休息区。用压力归零、硬币不变和稳定的新布局核对。"""
         if (not self.use_challenge_route or self._before_reward is None
@@ -516,9 +530,10 @@ class GamepadHollowEvalStep(GamepadOperation):
             if not next_floor and not self._same_floor_portal(cells) and not board_moved_one_tile(self.before, cells, self.direction):
                 if not self._narrow_reward_receipt(cells) and not self._entered_rest_area(cells):
                     if (self.use_challenge_route and self.before.get(self.direction) == '残破的障碍物'
-                            and self.floor == self._before_floor and cells.get(self.direction) in ('空白未通行', '插件获取')
+                            and self.floor == self._before_floor and self._wall_revealed(board, cells)
                             and sum(cells.get(pos) == value for pos, value in self.before.items()) >= 3):
-                        # 破墙只改变相邻格，人物没有位移。不更新访问记录，重新寻路。
+                        # 破墙没有位移，不能把敲墙方向算作走过。原死路已连通，允许沿旧通路折返。
+                        self._recent_routes.clear()
                         self.reset_move()
                         return self.round_wait('已核实相邻障碍物清除，重新寻路', wait=0.7)
                     if (self.use_challenge_route and self.moved_node.entry.entry_name == '残破的障碍物'
