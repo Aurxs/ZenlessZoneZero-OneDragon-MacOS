@@ -84,6 +84,8 @@ class ChargePlanCard(DraggableListItem):
         self.mission_combo_box = ComboBox()
         self.mission_combo_box.currentIndexChanged.connect(self._on_mission_changed)
 
+        self.burnout_box = ComboBox()
+        self.burnout_box.currentIndexChanged.connect(self._on_burnout_changed)
         self.card_num_box = ComboBox()
         self.card_num_box.currentIndexChanged.connect(self._on_card_num_changed)
 
@@ -122,6 +124,7 @@ class ChargePlanCard(DraggableListItem):
                     self.mission_type_combo_box,
                     self.mission_combo_box,
                     self.card_num_box,
+                    self.burnout_box,
                     self.notorious_hunt_buff_num_opt,
                     self.predefined_team_opt,
                     self.auto_battle_combo_box,
@@ -168,7 +171,19 @@ class ChargePlanCard(DraggableListItem):
         self.mission_combo_box.set_items(config_list, self.plan.mission_name)
         self.mission_combo_box.setVisible(self.plan.category_name == '实战模拟室')
 
+    def _on_burnout_changed(self, idx: int) -> None:
+        if idx >= 0 and self.plan.category_name == '专业挑战室':
+            self.plan.macos_burnout = self.burnout_box.itemData(idx) == 'on'
+            self._emit_value()
+
     def init_card_num_box(self) -> None:
+        show = sys.platform == 'darwin' and self.plan.category_name == '专业挑战室'
+        self.burnout_box.setVisible(show)
+        if show:
+            self.burnout_box.set_items(
+                [ConfigItem('普通（40电量）', 'off'), ConfigItem('燃竭（80电量）', 'on')],
+                'on' if self.plan.macos_burnout is True else 'off',
+            )
         config_list = [config_enum.value for config_enum in CardNumEnum]
         self.card_num_box.set_items(config_list, self.plan.card_num)
         self.card_num_box.setVisible(self.plan.category_name == '实战模拟室')

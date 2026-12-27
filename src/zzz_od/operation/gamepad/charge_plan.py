@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar
 
 from one_dragon.base.operation.operation_edge import node_from
@@ -12,6 +13,7 @@ from zzz_od.application.charge_plan.charge_plan_config import (
 )
 from zzz_od.operation.gamepad.agent_training import (
     GamepadCloseTrainingHandbook,
+    GamepadResolveSimulationPreset,
     GamepadResolveTrainingTarget,
     resolve_training_plan,
 )
@@ -36,8 +38,8 @@ from zzz_od.operation.gamepad.double_reward import (
 )
 from zzz_od.operation.gamepad.ether_battery import GamepadSynthesizeEtherBattery
 from zzz_od.operation.gamepad.expert_challenge import (
-    GamepadDisableBurnout,
     GamepadExpertChallenge,
+    GamepadSetBurnout,
 )
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
 from zzz_od.operation.gamepad.notorious_hunt import GamepadHuntBackToWorld
@@ -108,6 +110,8 @@ def validate_macos_charge_plan(config: ChargePlanConfig) -> str | None:
                 return f'Mac体力计划第{index}项合成次数无效'
             continue
         for field, values in supported.items():
+            if plan.is_agent_plan and field == 'mission_type_name':
+                continue
             if plan.category_name in ('区域巡防', '专业挑战室', '恶名狩猎') and field in ('mission_type_name', 'card_num'):
                 continue
             if plan.category_name == '区域巡防' and field == 'level':
@@ -119,12 +123,12 @@ def validate_macos_charge_plan(config: ChargePlanConfig) -> str | None:
                 return (
                     f'Mac 体力计划第 {index} 项的{labels[field]}“{value}”尚未支持；'
                     '目前仅支持训练/实战模拟室/基础/晋升/音擎改装/技能材料、默认等级、'
-                    '默认保留已保存数量、1至5张卡片，或区域巡防/专业挑战室普通副本；'
+                    '默认保留已保存数量、1至5张卡片，或区域巡防/专业挑战室普通或燃竭副本；'
                     '恶名深度追猎支持默认或Lv.30/40/50/60/65；当前编队或二十个预备编队'
                 )
         if plan.category_name in ('区域巡防', '专业挑战室', '恶名狩猎') and not plan.is_agent_plan and plan.mission_type_name not in charge_mission_names(plan.category_name):
             return f'Mac 体力计划第 {index} 项的副本“{plan.category_name}/{plan.mission_type_name}”不在原数据中'
-        if plan.category_name == '实战模拟室' and plan.mission_name not in simulation_targets().get(plan.mission_type_name, ()):
+        if plan.category_name == '实战模拟室' and not plan.is_agent_plan and plan.mission_name not in simulation_targets().get(plan.mission_type_name, ()):
             return f'Mac 体力计划第 {index} 项的专项“{plan.mission_type_name}/{plan.mission_name}”不在原副本数据中'
         if plan.category_name == '恶名狩猎' and plan.notorious_hunt_buff_num not in (1, 2, 3):
             return f'Mac 体力计划第 {index} 项的鸣徽选项须为1至3'
@@ -275,7 +279,22 @@ class GamepadChargePlan(GamepadOperation):
             return self.round_by_op_result(result)
         if result.status == GamepadResolveTrainingTarget.STATUS_NO_TARGET:
             return self.round_success(GamepadResolveTrainingTarget.STATUS_NO_TARGET)
-        plan = resolve_training_plan(self.current_plan, result.data['target'])
+        if self.current_plan.category_name == '实战模拟室':
+            category = result.data['target']
+            if category not in SIMULATION_TYPES:
+                return self.round_fail('未确认普通材料分类')
+            closed = GamepadCloseTrainingHandbook(self.ctx).execute()
+            if not closed.success:
+                return self.round_by_op_result(closed)
+            arrived = GamepadTransportByCompendium(self.ctx, '训练', '实战模拟室', '基础材料').execute()
+            if not arrived.success:
+                return self.round_by_op_result(arrived)
+            preset = GamepadResolveSimulationPreset(self.ctx, category).execute()
+            if not preset.success:
+                return self.round_by_op_result(preset)
+            plan = replace(self.current_plan, mission_type_name=category, mission_name=preset.data)
+        else:
+            plan = resolve_training_plan(self.current_plan, result.data['target'])
         self._create_simulation(plan)
         return self.round_success('培养目标已落实到本场')
 
@@ -319,11 +338,13 @@ class GamepadChargePlan(GamepadOperation):
         if self.current_plan.category_name == '恶名狩猎':
             return self.round_by_op_result(GamepadEnableDeepHunt(self.ctx, self._simulation.plan.mission_type_name).execute())
         if self.current_plan.category_name == '专业挑战室':
-            return self.round_by_op_result(GamepadDisableBurnout(self.ctx, self._simulation.plan.mission_type_name).execute())
+            return self.round_by_op_result(GamepadSetBurnout(
+                self.ctx, self._simulation.plan.mission_type_name, self._simulation.plan.macos_burnout,
+            ).execute())
         if self.current_plan.category_name == '区域巡防':
             return self.round_success('当前副本无需编辑卡片')
         return self.round_by_op_result(
-            GamepadConfigureCards(self.ctx, self._simulation.expected_card_count, self.current_plan.mission_name, self.current_plan.mission_type_name).execute()
+            GamepadConfigureCards(self.ctx, self._simulation.expected_card_count, self._simulation.plan.mission_name, self._simulation.plan.mission_type_name).execute()
         )
 
     @node_from(from_name='配置本次卡片数量')
@@ -424,7 +445,7 @@ class GamepadChargePlan(GamepadOperation):
             if self.config.skip_plan and self.current_plan is not None and self.current_charge is not None:
                 following = self.config.get_next_plan(self.current_plan)
                 while following is not None:
-                    required = {'区域巡防': 60, '专业挑战室': 40, '恶名狩猎': 60}.get(following.category_name)
+                    required = {'区域巡防': 60, '恶名狩猎': 60}.get(following.category_name)
                     if required is None:
                         required = following.estimated_charge_power
                     if self.current_charge >= required:

@@ -255,6 +255,10 @@ class LostVoidApp(ZApplication):
     @node_from(from_name='识别悬赏委托完成进度', status=STATUS_AGAIN_MATRIX)
     @operation_node(name='矩阵行动-前往入口')
     def matrix_goto_entry(self) -> OperationRoundResult:
+        if sys.platform == 'darwin':
+            from zzz_od.operation.gamepad.lost_void import GamepadMatrixTeamEntry
+
+            return self.round_by_op_result(GamepadMatrixTeamEntry(self.ctx).execute())
         # 排除因为ocr太慢导致的错误信息
         error = self.round_by_find_and_click_area(self.last_screenshot, '迷失之地-矩阵行动-编队选择', '确认', success_wait=1)
         if error.is_success:
@@ -270,6 +274,10 @@ class LostVoidApp(ZApplication):
     def matrix_click_preset_team(self) -> OperationRoundResult:
         if self.ctx.lost_void.challenge_config.manually_choose_agent:
             return self.round_success('手动选取角色')
+        if sys.platform == 'darwin':
+            from zzz_od.operation.gamepad.lost_void import GamepadMatrixPresetTab
+
+            return self.round_by_op_result(GamepadMatrixPresetTab(self.ctx).execute())
         area = self.ctx.screen_loader.get_area('迷失之地-矩阵行动-编队选择', '预备编队')
         if area is not None:
             part = cv2_utils.crop_image_only(self.last_screenshot, area.rect)
@@ -515,6 +523,9 @@ class LostVoidApp(ZApplication):
             # 从左往右排序
             match_agent_list.sort(key=lambda x: x.left_top.x)
             self.priority_agent_list = [x.data for x in match_agent_list]
+            if sys.platform == 'darwin':
+                # 同一头像可能同时命中原皮和换装，不能给一个代理人重复计权。
+                self.priority_agent_list = list({agent.agent_id: agent for agent in self.priority_agent_list}.values())
 
             display_name: str = ', '.join([i.agent_name for i in self.priority_agent_list])
             log.info(f'当前识别UP代理人列表: [{display_name}]')
@@ -715,6 +726,8 @@ class LostVoidApp(ZApplication):
     @node_from(from_name='选择调查战略')
     @operation_node(name='选择周期增益')
     def choose_buff(self) -> OperationRoundResult:
+        if sys.platform == 'darwin' and self.config.mission_name == '特遣调查':
+            return self.round_success(status='无需选择')
         if sys.platform == 'darwin':
             from zzz_od.operation.gamepad.lost_void import GamepadLostVoidChooseBuff
             from zzz_od.operation.gamepad.lost_void_activity import (
@@ -740,7 +753,7 @@ class LostVoidApp(ZApplication):
         if sys.platform == 'darwin':
             from zzz_od.operation.gamepad.lost_void import GamepadLostVoidPrepareTeam
 
-            return self.round_by_op_result(GamepadLostVoidPrepareTeam(self.ctx).execute())
+            return self.round_by_op_result(GamepadLostVoidPrepareTeam(self.ctx, mission_name=self.config.mission_name).execute())
         return self.round_by_find_and_click_area(screen_name='通用-出战', area_name='按钮-下一步',
                                                  until_find_all=[('通用-出战', '按钮-出战')],
                                                  success_wait=1, retry_wait=1)

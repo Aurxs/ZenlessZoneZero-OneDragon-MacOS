@@ -1,15 +1,26 @@
 screen_id: lost_void_entry_periodic
 area_patches:
   按钮-周期:
+    text: null
     color_range: null
-    template_id: lost_void_periodic_tab
-    template_match_threshold: 0.9
     template_sub_dir: ios_gamepad
-    area_type: template
+    template_id: lost_void_periodic_tab
     lcs_percent: null
+    template_match_threshold: 0.9
+    area_type: template
     pc_rect:
     - 1400
     - 19
     - 1510
     - 86
-    text: null
+added_areas:
+- area_name: 手柄-前往挑战焦点
+  area_type: template
+  pc_rect:
+  - 773
+  - 755
+  - 832
+  - 816
+  template_sub_dir: ios_gamepad
+  template_id: lost_void_matrix_a
+  template_match_threshold: 0.9

@@ -31,7 +31,7 @@ def reserve_plan_cost(plan: ChargePlanItem, observed_cost: int | None = None) ->
     if plan.category_name == '区域巡防':
         return 60
     if plan.category_name == '专业挑战室':
-        return 40
+        return plan.expert_cost
     if plan.category_name != '实战模拟室':
         return None
     if plan.card_num in ('1', '2', '3', '4', '5'):

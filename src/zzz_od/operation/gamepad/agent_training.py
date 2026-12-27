@@ -19,7 +19,13 @@ from zzz_od.operation.gamepad.focus import (
     text_inside_frame,
 )
 from zzz_od.operation.gamepad.gamepad_operation import GamepadOperation
-from zzz_od.operation.gamepad.simulation_preset import SIMULATION_TYPES
+from zzz_od.operation.gamepad.simulation_preset import (
+    SIMULATION_TYPES,
+    GamepadChooseSimulationPreset,
+    read_preset_area,
+    selected_preset,
+    simulation_targets,
+)
 
 if TYPE_CHECKING:
     from cv2.typing import MatLike
@@ -235,3 +241,74 @@ class GamepadCloseTrainingHandbook(GamepadOperation):
             self.ctx.controller.btn_tap('east')
             self._attempts += 1
         return self.round_retry('等待训练手册退出', wait=1)
+
+
+def marked_simulation_presets(ctx: ZContext, screen: MatLike, category: str) -> list[str]:
+    """只关联专项标题同一行的头像，避开下排材料、焦点边框及编辑图标。"""
+    area = read_preset_area(ctx, screen, '手柄-预设列表')
+    if area is None:
+        return []
+    image, words = area
+    names = simulation_targets().get(category, ())
+    boxes = cv2_utils.find_character_avatars(image[25:89], min_area=800)
+    markers = [(x + w / 2, y + h / 2 + 25) for x, y, w, h in boxes
+               if 38 <= w <= 54 and 38 <= h <= 54 and 0.85 < w / h < 1.15]
+    result: list[str] = []
+    for x, y in sorted(markers):
+        titles = [word.replace(' ', '') for word, matches in words.items() for match in matches
+                  if word.replace(' ', '') in names and abs(match.center.y - y) < 14
+                  and 190 < x - match.x < 235 and match.x + match.w < x]
+        if len(titles) == 1:
+            result.append(titles[0])
+    return result
+
+
+class GamepadResolveSimulationPreset(GamepadOperation):
+    """从原材料分类首项向右查找，选定后用新帧复核头像与唯一焦点。"""
+
+    def __init__(self, ctx: ZContext, category: str) -> None:
+        super().__init__(ctx, op_name='手柄识别培养专项', timeout_seconds=200)
+        self.category: str = category
+        self._previous: str | None = None
+        self._target: str | None = None
+
+    def handle_init(self) -> None:
+        self._previous = None
+        self._target = None
+
+    @operation_node(name='进入培养材料分类', is_start_node=True, screenshot_before_round=False)
+    def open_category(self) -> OperationRoundResult:
+        names = simulation_targets().get(self.category)
+        if not names:
+            return self.round_fail('手册培养分类不在模拟室材料中')
+        return self.round_by_op_result(GamepadChooseSimulationPreset(self.ctx, names[0], self.category).execute())
+
+    @node_from(from_name='进入培养材料分类')
+    @operation_node(name='确认专项头像', node_max_retry_times=16)
+    def locate(self) -> OperationRoundResult:
+        if self.last_screenshot is None or not all(
+            self.round_by_find_area(self.last_screenshot, '实战模拟室', area).is_success
+            for area in ('手柄-挑战等级', '手柄-下一步')
+        ):
+            return self.round_retry('等待模拟室详情', wait=0.8)
+        focus = selected_preset(self.ctx, self.last_screenshot)
+        names = simulation_targets()[self.category]
+        if focus not in names or focus == self._previous:
+            return self.round_retry('等待培养专项焦点更新', wait=0.8)
+        marked = marked_simulation_presets(self.ctx, self.last_screenshot, self.category)
+        if self._target is not None:
+            if focus == self._target and focus in marked:
+                return self.round_success('已确认培养专项', data=focus)
+            return self.round_retry('等待培养头像与焦点一致', wait=0.8)
+        if marked:
+            self._target = marked[0]
+            if focus != self._target:
+                result = GamepadChooseSimulationPreset(self.ctx, self._target, self.category).execute()
+                if not result.success:
+                    return self.round_by_op_result(result)
+            return self.round_retry('复核培养专项', wait=0.8)
+        if focus == names[-1]:
+            return self.round_fail('未找到培养专项头像，未编辑卡片')
+        self._previous = focus
+        self.ctx.controller.btn_tap('dpad_right')
+        return self.round_retry('检查下一列培养专项', wait=0.8)
