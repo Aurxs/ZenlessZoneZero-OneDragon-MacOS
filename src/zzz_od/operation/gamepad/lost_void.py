@@ -31,7 +31,8 @@ if TYPE_CHECKING:
 class GamepadLostVoidBackToWorld(GamepadOperation):
     """从已确认的悬赏、迷失入口和零号入口逐层返回主界面。"""
 
-    def __init__(self, ctx: ZContext) -> None:
+    def __init__(self, ctx: ZContext, from_team: bool = False) -> None:
+        self._from_team: bool = from_team
         super().__init__(ctx,op_name='手柄迷失之地返回主界面',timeout_seconds=40)
         self.navigation: GamepadTransportByCompendium=GamepadTransportByCompendium(ctx,'作战','周期征讨')
         self._sent: dict[str,int]={}
@@ -46,6 +47,13 @@ class GamepadLostVoidBackToWorld(GamepadOperation):
         if self.round_by_find_area(self.last_screenshot,'大世界-普通','快捷手册').is_success:
             self.save_screenshot(prefix='macos_lost_void_returned_world')
             return self.round_success('已返回游戏主界面')
+        if self._from_team and all(self.round_by_find_area(
+                self.last_screenshot, '实战模拟室', name,
+        ).is_success for name in ('手柄-出战', '手柄-预备编队')):
+            self._from_team = False
+            self.ctx.controller.btn_tap('east')
+            self._sent['编队准备'] = 1
+            return self.round_retry('等待返回迷失之地副本详情', wait=1)
         nav=self.navigation
         nav.last_screenshot=self.last_screenshot
         title=nav._read_area('迷失之地-入口','手柄-悬赏面板标题')
@@ -62,9 +70,9 @@ class GamepadLostVoidBackToWorld(GamepadOperation):
             for word in ('全新放送','累计登录7天')) and all(nav._text_rect(event_keys[1],word) is not None
             for word in ('B','返回')))
         page='全新放送' if is_event else self.check_and_update_current_screen(self.last_screenshot,screen_name_list=[
-            '迷失之地-入口-周期','迷失之地-入口-常规','迷失之地-战线肃清',
+            '迷失之地-入口-周期','迷失之地-入口-常规','迷失之地-战线肃清','迷失之地-特遣调查',
         ])
-        if page == '迷失之地-战线肃清':
+        if page in ('迷失之地-战线肃清', '迷失之地-特遣调查'):
             page='副本详情'
         elif page in ('迷失之地-入口-周期','迷失之地-入口-常规'):
             page='迷失之地入口'
@@ -510,7 +518,7 @@ class GamepadLostVoidOpenStrategy(GamepadOperation):
         """只在指定副本和调查战略提示同时出现时按 Y 一次。"""
         if self.round_by_find_area(self.last_screenshot, '迷失之地-调查战略选择', '手柄-标题').is_success:
             return self.round_success('已确认调查战略列表')
-        if self.round_by_find_area(self.last_screenshot, f'迷失之地-{self.mission_name}', '标题-战线肃清').is_success \
+        if self.round_by_find_area(self.last_screenshot, f'迷失之地-{self.mission_name}', f'标题-{self.mission_name}').is_success \
                 and self.round_by_find_area(self.last_screenshot, f'迷失之地-{self.mission_name}', '手柄-调查战略').is_success and not self._opened:
             self.ctx.controller.btn_tap('north')
             self._opened = True
@@ -671,7 +679,8 @@ class GamepadLostVoidChooseBuff(GamepadOperation):
 class GamepadLostVoidPrepareTeam(GamepadOperation):
     """复用原预备编队选择器，到达出战页后再次核对实际成员。"""
 
-    def __init__(self, ctx: ZContext, team_idx: int = -1) -> None:
+    def __init__(self, ctx: ZContext, team_idx: int = -1, mission_name: str = '战线肃清') -> None:
+        self.mission_name: str = mission_name
         super().__init__(ctx, op_name='手柄迷失之地编队准备', timeout_seconds=180)
         self.team_idx: int = team_idx
         self._next: bool = False
@@ -699,8 +708,8 @@ class GamepadLostVoidPrepareTeam(GamepadOperation):
                 return self.round_retry('等待已选编队准备页', wait=1)
             self.save_screenshot(prefix='macos_lost_void_team_ready')
             return self.round_success('迷失之地编队已准备')
-        if not self._next and all(self.round_by_find_area(self.last_screenshot, '迷失之地-战线肃清', name).is_success
-                                  for name in ('标题-战线肃清', '手柄-下一步')):
+        if not self._next and all(self.round_by_find_area(self.last_screenshot, f'迷失之地-{self.mission_name}', name).is_success
+                                  for name in (f'标题-{self.mission_name}', '手柄-下一步')):
             self.ctx.controller.btn_tap('start')
             self._next = True
         return self.round_retry('等待迷失之地出战页', wait=1)

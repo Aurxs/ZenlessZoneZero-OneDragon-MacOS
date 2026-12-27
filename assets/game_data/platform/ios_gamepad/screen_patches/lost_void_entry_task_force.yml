@@ -1,0 +1,38 @@
+screen_id: lost_void_entry_task_force
+area_patches:
+  按钮-街区:
+    id_mark: null
+    goto_list: null
+  菜单-返回:
+    goto_list: null
+    id_mark: null
+added_areas:
+- area_name: 标题-特遣调查
+  area_type: text
+  id_mark: true
+  pc_rect:
+  - 969
+  - 190
+  - 1250
+  - 268
+  text: 特遣调查
+  lcs_percent: 0.9
+- area_name: 手柄-调查战略
+  area_type: text
+  id_mark: true
+  pc_rect:
+  - 1670
+  - 184
+  - 1835
+  - 349
+  text: 调查战略
+  lcs_percent: 0.9
+- area_name: 手柄-下一步
+  area_type: text
+  pc_rect:
+  - 1650
+  - 990
+  - 1825
+  - 1060
+  text: 下一步
+  lcs_percent: 0.65
