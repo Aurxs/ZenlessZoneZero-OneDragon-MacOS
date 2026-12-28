@@ -145,6 +145,7 @@ class ConditionalOperator(ConditionalOperatorLoader):
 
             # log.debug('开始等待新的主循环')
             to_sleep: float | None = None
+            future: Future | None = None
 
             # 上锁后确保运行状态不会被篡改
             with self._task_lock:
@@ -177,7 +178,10 @@ class ConditionalOperator(ConditionalOperatorLoader):
                         self.last_trigger_time[normal_scene_id] = trigger_time
                         self.running_executor_cnt.inc()
                         future = self.running_executor.run_async()
-                        future.add_done_callback(self._on_task_done)
+
+            # 已完成的任务会在注册回调的线程中立即执行回调，必须先释放任务锁。
+            if future is not None:
+                future.add_done_callback(self._on_task_done)
 
             if to_sleep is not None:
                 # 等待时间不能写在锁里 要尽快释放锁
@@ -243,7 +247,9 @@ class ConditionalOperator(ConditionalOperatorLoader):
             self.running_executor = OperationExecutor(new_execution_info.op_list, trigger_time)
             self.last_trigger_time[trigger_scene_id] = trigger_time
             future = self.running_executor.run_async()
-            future.add_done_callback(self._on_task_done)
+
+        # 与主循环一致，避免同步回调再次获取任务锁。
+        future.add_done_callback(self._on_task_done)
 
     def stop_running(self) -> None:
         """
