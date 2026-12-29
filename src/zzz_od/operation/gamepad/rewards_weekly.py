@@ -98,6 +98,16 @@ class GamepadRiduWeekly(_GamepadRewardOperation):
                 readings.append(self.ctx.ocr.run_ocr_single_line(frame).replace(' ', ''))
             if readings == [expected, expected]:
                 return True
+            # 亮灰底的斜杠在较高阈值下更清楚；仍需两次一致且无冲突分数。
+            if not any(re.fullmatch(r'\d+/\d+', item) and item != expected for item in readings):
+                readings = []
+                for threshold in (200, 210):
+                    _, binary = cv2.threshold(tight_gray, threshold, 255, cv2.THRESH_BINARY)
+                    enlarged = cv2.resize(binary, None, fx=1, fy=1.3, interpolation=cv2.INTER_CUBIC)
+                    frame = cv2.cvtColor(enlarged, cv2.COLOR_GRAY2BGR)
+                    readings.append(self.ctx.ocr.run_ocr_single_line(frame).replace(' ', ''))
+                if readings == [expected, expected]:
+                    return True
         height, width = cell.shape[:2]
         progress = cell[int(height * .32):int(height * .67), int(width * .18):int(width * .82)]
         if not progress.size:
