@@ -27,13 +27,14 @@ class GamepadDailySignIn(GamepadOperation):
         'right_stick_right', 'right_stick_down', 'right_stick_left', 'right_stick_up',
     )
     ROTATION_SEGMENTS: ClassVar[int] = 12
-    MAX_ROTATION_ROUNDS: ClassVar[int] = 3
+    BASE_ROTATION_ROUNDS: ClassVar[int] = 3
+    MAX_ROTATION_ROUNDS: ClassVar[int] = 10
 
     def __init__(
         self, ctx: ZContext, selected_sign: str, resume_from_reward: bool = False,
     ) -> None:
         """保留原配置选项，不静默替换签到地点。"""
-        super().__init__(ctx, op_name='手柄每日签到', timeout_seconds=120)
+        super().__init__(ctx, op_name='手柄每日签到', timeout_seconds=150)
         self.selected_sign: str = selected_sign
         self.resume_from_reward: bool = resume_from_reward
         self.evidence: dict[str, str] = {}
@@ -248,7 +249,7 @@ class GamepadDailySignIn(GamepadOperation):
 
     @node_from(from_name='确认签到起点', status=STATUS_AT_TRIGRAMS)
     @node_from(from_name='与阿朔交互')
-    @operation_node(name='领取卦象', node_max_retry_times=60, timeout_seconds=50)
+    @operation_node(name='领取卦象', node_max_retry_times=80, timeout_seconds=80)
     def collect(self) -> OperationRoundResult:
         """每轮先旋转右摇杆三秒，再由下一帧核对结果或进度。"""
         if self.last_screenshot is None:
@@ -289,6 +290,8 @@ class GamepadDailySignIn(GamepadOperation):
                 self._stagnant_rounds = self._stagnant_rounds + 1 if progress == self._last_progress else 0
             if (
                 self._stagnant_rounds >= 3
+                or (self._rotation_rounds >= self.BASE_ROTATION_ROUNDS
+                    and (progress is None or self._last_progress is None))
                 or self._rotation_rounds >= self.MAX_ROTATION_ROUNDS
                 or self._gesture_count >= self.ROTATION_SEGMENTS * self.MAX_ROTATION_ROUNDS
             ):
