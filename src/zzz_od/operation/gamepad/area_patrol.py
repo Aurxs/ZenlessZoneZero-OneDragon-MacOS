@@ -243,6 +243,10 @@ class GamepadAreaPatrol(GamepadCombatSimulation):
             elif (text == '三' and len(matches) == 1 and matches.max is not None
                   and matches.max.rect.x1 >= 105):
                 continue
+            elif (text == '6' and len(matches) == 1 and matches.max is not None
+                  and 0 <= matches.max.rect.x1 < matches.max.rect.x2 <= 44):
+                # 编队页电量图标偶尔被识别为6；图标区与右侧完整电量数字分离。
+                continue
             else:
                 unknown = True
         if len(values) > 1:
