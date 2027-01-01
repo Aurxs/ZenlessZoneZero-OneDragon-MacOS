@@ -451,6 +451,15 @@ class MacBootstrapGameSession(Operation):
                 and self._has_text('登录后-活动按键', 'B')
                 and self._has_text('登录后-活动按键', '返回')):
             return self._send_action('关闭主线提前解锁提示', gamepad_key='east')
+        # 惊喜派送中是独立七日签到页，仅返回，不代领未交办的菲林。
+        if (self._has_text('登录后-活动说明', '惊喜派送中')
+                and self._has_text('登录后-活动说明', '剩余')
+                and all(self._has_text('登录后-活动卡片', word) for word in ('DAYS', '07'))
+                and (self._has_text('登录后-活动卡片', '未解锁')
+                     or self._has_text('登录后-活动卡片', '已领取'))
+                and self._has_text('登录后-活动按键', 'B')
+                and self._has_text('登录后-活动按键', '返回')):
+            return self._send_action('关闭惊喜派送中签到活动', gamepad_key='east')
         # 星途赴约独立签到弹页只返回，不代领未交办的活动奖励。
         if (self._has_text('登录后-活动说明', '星途赴约')
                 and self._has_text('登录后-活动说明', '剩余')
