@@ -44,7 +44,7 @@
 
 ### 登录活动边界
 
-以 [MacBootstrapGameSession](../../../src/zzz_od/operation/enter_game/mac_bootstrap_game_session.py) 的 `_prepare_login_event` 为准。提前解锁提示、星途赴约、决战于黎明之前和新版七日邦布券仅在各自特征和 B 返回提示齐全时返回一次。星途赴约还要读到剩余信息及未解锁卡片，不代领活动奖励。
+以 [MacBootstrapGameSession](../../../src/zzz_od/operation/enter_game/mac_bootstrap_game_session.py) 的 `_prepare_login_event` 为准。提前解锁提示、星途赴约、惊喜派送中、决战于黎明之前和新版七日邦布券仅在各自特征和 B 返回提示齐全时返回一次。星途赴约与惊喜派送中需要剩余信息和签到卡片证据；后者额外确认 DAYS、07 及未解锁或已领取文字。不代领活动奖励。
 
 旧版全新放送另有领取流程，要求标题、累计登录说明和高亮领取目标。收到奖励页后要核对高亮确认，再检查返回页。缺少焦点即停止或等待。新增活动须独立取证，不继承这个领取动作。
 
